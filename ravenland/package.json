@@ -123,7 +123,10 @@
     "test:sourcebook-upload:browser": "node --import tsx tests/sourcebook-upload-size-browser.cjs",
     "test:gameplay-interface": "tsx --test tests/gameplay-interface.integration.ts",
     "test:gameplay-interface:browser": "node --import tsx tests/gameplay-interface-browser.cjs",
-    "test:gameplay-interface:security-browser": "node --import tsx tests/gameplay-interface-security-browser.cjs"
+    "test:gameplay-interface:security-browser": "node --import tsx tests/gameplay-interface-security-browser.cjs",
+    "test:gameplay-completion": "tsx --test tests/stationary-completion.integration.ts",
+    "test:gameplay-completion:browser": "node --import tsx tests/stationary-completion-browser.cjs",
+    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

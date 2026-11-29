@@ -4,11 +4,12 @@ import {fantasyDayDistance,resolveNamedDate,namedDate,displayDate} from './calen
 export interface InjuryRecord {
  id:string; name:string; sustainedDate:string; sustainedQuarter:Quarter|'';
  duration:string; unit:'days'|'hours'|'quarter_days'|'review';
- permanent:boolean; status:'active'|'healed'; source:string; treatment:string; recordedAt:string;
+ permanent:boolean; status:'active'|'healed'|'voided'; source:string; treatment:string; recordedAt:string;
 }
 export interface InjuryClock {unified?:boolean;anchorDate?:string;anchorQuarter?:Quarter;elapsedQuarters?:number;date:string;quarter:Quarter;calendar?:Calendar|null}
 const injuryQuarters=['Morning','Day','Evening','Night'];
 export function injuryProgress(injury:InjuryRecord,clock?:InjuryClock|null){
+ if(injury.status==='voided')return 'Voided — no active restriction';
  if(injury.permanent)return 'Permanent';
  if(injury.status==='healed')return 'Healing confirmed manually';
  if(!injury.sustainedDate.trim()||!injury.sustainedQuarter)return 'Date unknown';
@@ -37,3 +38,5 @@ export function injuryProgress(injury:InjuryRecord,clock?:InjuryClock|null){
 }
 
 export function injuryClockFor(s:Session):InjuryClock{return {date:s.campaign.date,quarter:s.campaign.quarter,calendar:s.environment?.calendar,unified:!!s.calendarState,...s.calendarState};}
+
+export function activeInjuryRestrictions(injuries:InjuryRecord[]|undefined){return (injuries??[]).filter(i=>i.status==='active').map(i=>({injuryId:i.id,restriction:i.name,source:i.source}));}

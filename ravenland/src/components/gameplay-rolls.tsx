@@ -14,6 +14,7 @@ export function GameplayRolls({
   initial,
   characterId,
   compact = false,
+  unified=false,
   onChanged,
 }: {
   campaignId: string;
@@ -24,6 +25,7 @@ export function GameplayRolls({
   initial: Queue;
   characterId?: string;
   compact?: boolean;
+  unified?: boolean;
   onChanged?: () => void;
 }) {
   const [queue, setQueue] = useState(initial),
@@ -145,8 +147,7 @@ export function GameplayRolls({
     <section className={styles.panel} aria-label="Pending Rolls">
       <h2>Pending Rolls</h2>
       <p>
-        Quarter-Day completion is not enabled until 7.0C. Determined activity
-        consequences remain unapplied.
+        {queue.packet.completionEnabled?'Verified consequences are saved once. Resolve the pending procedures and decisions, then complete the quarter.':'Quarter-Day completion is not enabled until 7.0C. Determined activity consequences remain unapplied.'}
       </p>
       {error && <p role="alert">{error}</p>}
       {compact && queue.requests.some((r) => r.status === "resolved") && (
@@ -221,7 +222,7 @@ export function GameplayRolls({
               )}
             {owned &&
               r.status === "awaiting_roll" &&
-              (characterId ? (
+              (!(unified&&characterId)) && (characterId ? (
                 <button disabled={busy} onClick={() => void command(r, "roll")}>
                   Roll{" "}
                   {r.expression?.kind === "pool"
@@ -355,7 +356,7 @@ export function GameplayRolls({
           </article>
         );
       })}
-      {characterId && (
+      {characterId && !unified && (
         <details open>
           <summary>Universal Dice Tray · miscellaneous rolls</summary>
           <p>

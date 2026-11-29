@@ -994,3 +994,9 @@ See [Phase 6.5: charter, architecture, treatment controls, verification and manu
 The Phase 7 route uses the established campaign header/sidebar, read-only map, Journal/history, roster and character sheets with the Phase 7 planning/dice controller. Actual Table GMs in enrolled synthetic profiles can revise unrolled plans and explicitly establish/reset a reviewed test checkpoint. Updating never resets saved dice or creates a checkpoint automatically.
 
 Use the **existing** profile: stop the server, back it up with `npm run phase7:backup -- --directory <existing-profile> --output <new-backup-directory> --quiesced`, then run `npm run phase7:upgrade -- --directory <existing-profile>`. Do not rerun setup. See the [full report, screenshots and Windows commands](docs/phase7-0b2-familiar-interface.md).
+
+### Phase 7.0C: stationary completion and the unified sheet roller
+
+Explicitly upgrade the **existing** isolated profile after backing it up. C adds source-backed stationary consequences, linked mishaps/injuries, one authorized Quarter-Day completion transaction and one consolidated narration. Existing B/B.2 rolls are preserved until reviewed adoption. The sheet's existing roller replaces the separate Universal Dice Tray for C profiles.
+
+See [Phase 7.0C procedures, evidence, limits, screenshots and Windows update commands](docs/phase7-0c-stationary-completion.md). Full encounters/combat scenes and travel remain later milestones; unresolved source-backed checkpoints cannot be silently skipped.

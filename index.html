@@ -1839,6 +1839,8 @@ function sameDay(a, b, calendar) { return dateKey(a, calendar) === dateKey(b, ca
 
 const injuryQuarters = ['Morning', 'Day', 'Evening', 'Night'];
 function injuryProgress(injury, clock) {
+    if (injury.status === 'voided')
+        return 'Voided — no active restriction';
     if (injury.permanent)
         return 'Permanent';
     if (injury.status === 'healed')
@@ -1877,6 +1879,7 @@ function injuryProgress(injury, clock) {
     return `${text} remaining${date ? ' · due ' + date + ' ' + injuryQuarters[dueQuarters % 4] : ''}`;
 }
 function injuryClockFor(s) { return { date: s.campaign.date, quarter: s.campaign.quarter, calendar: s.environment?.calendar, unified: !!s.calendarState, ...s.calendarState }; }
+function activeInjuryRestrictions(injuries) { return (injuries ?? []).filter(i => i.status === 'active').map(i => ({ injuryId: i.id, restriction: i.name, source: i.source })); }
 
 app.addInjuryRecord=function(){
  this.injuries??=[];if(this.injuries.length>=100)return;
@@ -1915,11 +1918,11 @@ app.renderInjuries=function(){
   field('name','Injury name / reference');field('sustainedDate','Sustained date');
   field('sustainedQuarter','Sustained quarter',[['','Unknown'],...['Morning','Day','Evening','Night'].map(q=>[q,q])]);
   field('duration','Established healing duration');field('unit','Healing unit',[['review','Requires review'],['days','Days'],['hours','Hours'],['quarter_days','Quarter-days']]);
-  field('permanent','Permanent injury');field('status','Recovery status',[['active','Active — effects remain'],['healed','Healing confirmed manually']]);
+  field('permanent','Permanent injury');field('status','Recovery status',[['active','Active — effects remain'],['healed','Healing confirmed manually'],...(injury.status==='voided'?[['voided','Voided — no active effects']]:[])]);
   field('source','Rule / roll / ruling reference');field('treatment','Treatment / correction notes');
   const receipt=document.createElement('p');receipt.className='save-note';receipt.textContent='Record created '+injury.recordedAt+' (real time; not the injury date).';details.append(receipt);list.append(card);
  }
- this.renderInjuryProgress();
+ this.renderInjuryProgress();this.phase7InjuryButtons?.();
 };
 document.getElementById('critical-injuries').addEventListener('input',()=>app.renderInjuryProgress());
 

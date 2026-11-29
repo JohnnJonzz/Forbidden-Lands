@@ -1,0 +1,121 @@
+import OpenAI from "openai";
+import type { SqliteCampaignRepository } from "../sqlite";
+import { serverAIConfig } from "../ai/config";
+import { testRun } from "./test-runs";
+import { hasCompletion } from "./completion-upgrade";
+export type TransitionNarrator = (packet: unknown) => Promise<string>;
+export async function narrateTransition(
+  repo: SqliteCampaignRepository,
+  id: string,
+  narrator?: TransitionNarrator,
+) {
+  if (!hasCompletion(repo)) return;
+  const run = testRun(repo, id);
+  if (!run) return;
+  const row = repo.db
+    .prepare(
+      "SELECT c.*,n.status,n.text FROM phase7_completions c JOIN phase7_transition_narrations n ON n.completion_id=c.id WHERE c.campaign_id=? AND c.run_id=? AND n.status='pending' ORDER BY c.rowid LIMIT 1",
+    )
+    .get(id, run.id);
+  if (!row) return;
+  const config = serverAIConfig(),
+    configured =
+      !!narrator || (config.provider === "openai" && config.configured);
+  const claim = repo.db
+    .prepare(
+      "UPDATE phase7_transition_narrations SET status=?,model_calls=? WHERE completion_id=? AND status='pending'",
+    )
+    .run(configured ? "processing" : "fallback", configured ? 1 : 0, row.id);
+  if (!claim.changes || !configured) return;
+  const packet = JSON.parse(String(row.packet_json)),
+    fallback = String(row.text);
+  const safePacket = {
+    from: packet.from,
+    to: packet.to,
+    location: packet.location,
+    weather: packet.weather,
+    activities: packet.assignments,
+    outcomes: packet.rolls.filter(
+      (r: { procedure: string }) =>
+        !["camp-mishap", "camp-target", "forage-mishap"].includes(r.procedure),
+    ),
+    campsite: packet.campsite,
+    injuries: packet.injuries,
+    pendingNarrativeCheckpoints: [],
+    consequences: packet.effects.filter(
+      (x: { kind: string }) => x.kind !== "poisonous-vegetables",
+    ),
+    encounterDisposition: packet.encounter.disposition,
+    committed: true,
+  };
+  let text = fallback,
+    status = "fallback";
+  try {
+    const scene = await (
+      narrator ??
+      (async (data) => {
+        const r = await new OpenAI({
+          apiKey: process.env.OPENAI_API_KEY,
+          timeout: config.timeoutMs,
+          maxRetries: 0,
+        }).chat.completions.create({
+          model: config.model,
+          max_completion_tokens: 800,
+          messages: [
+            {
+              role: "system",
+              content:
+                "Narrate the atmosphere of the committed stationary quarter transition. The immutable engine summary is displayed separately. Provide at most 120 words of scenery only. Never invent actions, encounters, danger, safety, recovery, resources, injuries, successes, dice, quantities, elapsed time, campsite quality or hidden facts. A synthetic encounter waiver is not a completed encounter check. Use only the recorded weather and location. No tools and no mechanical instructions.",
+            },
+            { role: "user", content: JSON.stringify(data) },
+          ],
+        });
+        return r.choices[0]?.message.content ?? "";
+      })
+    )(safePacket);
+    if (
+      scene.length <= 1600 &&
+      !/\b(snake|wolf|bear|animal|creature|enemy|ambush|stranger|traveler|rider|merchant|monster|undead|demon|threat|appears?|approaches?|camp|forag\w*|slept|rested|injur\w*|recover\w*|heal\w*|food|water|vegetables?|damage|willpower|attack\w*|encounter\w*|dead|death|strength|agility|wits|empathy|lost|broken|safe|morning|evening|night|day|\d+)\b/i.test(
+        scene,
+      )
+    ) {
+      text = fallback + "\n\n" + scene;
+      status = "complete";
+    }
+  } catch {
+    /* The transaction is already committed. Never rerun it to repair prose. */
+  }
+  repo.db
+    .prepare(
+      "UPDATE phase7_transition_narrations SET status=?,text=? WHERE completion_id=?",
+    )
+    .run(status, text, row.id);
+  if (testRun(repo, id)?.id !== run.id) return;
+  repo.db.exec("BEGIN IMMEDIATE");
+  try {
+    const record = repo.get(id)!;
+    const message = record.session.messages.find((m) => m.id === row.id),
+      journal = record.session.journal.find((j) => j.id === row.id);
+    if (message) message.text = text;
+    if (journal) journal.text = text;
+    repo.db
+      .prepare(
+        "UPDATE phase7_events SET payload_json=json_set(payload_json,'$.text',?) WHERE id=? AND campaign_id=?",
+      )
+      .run(text, row.id, id);
+    repo.db
+      .prepare(
+        "UPDATE campaigns SET public_state=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?",
+      )
+      .run(
+        JSON.stringify(record.session),
+        new Date().toISOString(),
+        id,
+        record.revision,
+      );
+    repo.db.exec("COMMIT");
+  } catch (e) {
+    repo.db.exec("ROLLBACK");
+    throw e;
+  }
+}

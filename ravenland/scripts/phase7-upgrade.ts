@@ -1,3 +1,4 @@
+import { upgradeCompletion } from "../src/server/gameplay/completion-upgrade";
 import { preparePhase7Map } from "../src/server/gameplay/prepare-map";
 import { upgradeTestRuns } from "../src/server/gameplay/test-runs";
 import { ensureRollQueue } from "../src/server/gameplay/roll-store";
@@ -31,6 +32,7 @@ async function main() {
       JSON.stringify({
         rollQueue: result,
         testRuns: upgradeTestRuns(repo, file),
+        completion: upgradeCompletion(repo, file),
         map: await preparePhase7Map(repo, file),
       }),
     );

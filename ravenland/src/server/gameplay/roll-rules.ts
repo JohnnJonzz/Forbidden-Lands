@@ -1,3 +1,5 @@
+import { occupiedCamp } from "../../lib/campsites";
+import { hasCompletion } from "./completion-upgrade";
 import { injuryRow } from "../combat/player-critical";
 import type { SqliteCampaignRepository } from "../sqlite";
 import type { Session } from "../../lib/types";
@@ -205,10 +207,53 @@ export function derivePool(
             (t) => t.name.toLowerCase() === "quartermaster",
           )?.rank ?? 0) >= 2,
       )
-    )
-      throw Error(
-        "Quartermaster rank 2 requires review of an actually established camp before the Watch modifier; a planned camp is not an established camp.",
+    ) {
+      if (!hasCompletion(repo))
+        throw Error(
+          "Quartermaster rank 2 requires review of an actually established camp before the Watch modifier; a planned camp is not an established camp.",
+        );
+      const row = repo.db
+          .prepare(
+            "SELECT a.id,a.state_json FROM phase7_activities a JOIN phase7_campaigns c ON c.current_activity_id=a.id WHERE c.campaign_id=?",
+          )
+          .get(id),
+        plan = row ? JSON.parse(String(row.state_json)) : null,
+        camp = occupiedCamp(s);
+      const plannedMaker = plan?.assignments.find(
+          (a: { activity: string }) => a.activity === "Make Camp",
+        )?.characterId,
+        maker = s.characters.find((c) => c.id === plannedMaker);
+      if (
+        maker &&
+        (mechanicalCharacter(maker).talents.find(
+          (t) => t.name.toLowerCase() === "quartermaster",
+        )?.rank ?? 0) >= 2 &&
+        camp?.entryId !== row?.id
+      )
+        throw Error(
+          "Watch waits for the current Quartermaster campsite result before its verified +2 modifier.",
+        );
+      const establishedMaker = s.characters.find(
+        (c) => c.id === camp?.establishedBy,
       );
+      if (
+        camp &&
+        establishedMaker &&
+        (mechanicalCharacter(establishedMaker).talents.find(
+          (t) => t.name.toLowerCase() === "quartermaster",
+        )?.rank ?? 0) >= 2
+      )
+        add(
+          "Quartermaster established-camp Watch",
+          2,
+          citation(
+            r.find(
+              /QUARTERMASTER.*RANK 2.*KEEPING WATCH.*\+2.*SCOUTING/i,
+              "Quartermaster camp Watch bonus",
+            ),
+          ),
+        );
+    }
   } else
     throw Error(
       "This activity needs its specific Table GM procedure; stationary completion is reserved for 7.0C.",

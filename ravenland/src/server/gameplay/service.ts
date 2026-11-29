@@ -1,7 +1,10 @@
+import { enrollActivity, quarterView, quarterForPrincipal } from "./completion";
+import { ensureStationaryRequests } from "./stationary-procedures";
+import { hasCompletion } from "./completion-upgrade";
 import { assertRun, testRun } from "./test-runs";
 import { requests, putRequest } from "./roll-store";
 import { ensureRollQueue } from "./roll-store";
-import { rollQueueView } from "./roll-engine";
+import { rollQueueForPrincipal } from "./roll-engine";
 import { hasRollQueue } from "./upgrade";
 import { randomUUID, createHash } from "node:crypto";
 import type { SqliteCampaignRepository } from "../sqlite";
@@ -23,6 +26,10 @@ import { requireProfile } from "./profile";
 import { interpretStationaryPlan } from "./intent";
 const hash = (v: unknown) =>
   createHash("sha256").update(JSON.stringify(v)).digest("hex");
+const capability = (repo: SqliteCampaignRepository) =>
+  hasCompletion(repo)
+    ? "Stationary completion is available after the required procedures, consequences and Table GM decisions are resolved."
+    : phase7Capability;
 export function readActivity(repo: SqliteCampaignRepository, id: string) {
   const row = repo.db
     .prepare(
@@ -93,16 +100,22 @@ export function gameplayView(
       elapsedQuarters: s.calendarState?.elapsedQuarters ?? null,
     },
     stale = !!state && hash(state.clockRef) !== hash(clock);
-  const queue = rollQueueView(repo, id);
+  const queue = rollQueueForPrincipal(repo, id, principal);
   return {
+    completion: quarterForPrincipal(repo, id, principal),
     run: testRun(repo, id),
     campaignName: s.campaign.name,
     objective: s.campaign.objective,
-    milestone: testRun(repo, id)
-      ? "7.0B.2"
-      : hasRollQueue(repo)
-        ? "7.0B"
-        : "7.0A",
+    provisions: (s.activityState?.provisions ?? []).map((p) =>
+      tableGM(repo, id, principal).isTableGM ? p : { ...p, hazard: null },
+    ),
+    milestone: hasCompletion(repo)
+      ? "7.0C"
+      : testRun(repo, id)
+        ? "7.0B.2"
+        : hasRollQueue(repo)
+          ? "7.0B"
+          : "7.0A",
     rolls: queue,
     campaignId: id,
     campaignRevision: r.revision,
@@ -134,7 +147,7 @@ export function gameplayView(
             ...queue.packet.outstanding.map(
               (r) => r.review ?? r.status.replaceAll("_", " "),
             ),
-            phase7Capability,
+            capability(repo),
           ]
         : (state?.obligations.map((o) => o.question) ?? [
             "Declare the party’s stationary activities or open the optional planner.",
@@ -154,7 +167,7 @@ export function gameplayView(
     capabilities: {
       planning: true,
       dice: hasRollQueue(repo),
-      completion: false,
+      completion: hasCompletion(repo),
       encounters: false,
       travel: false,
     },
@@ -278,7 +291,11 @@ export function executeGameplay(
         (s.dice ?? []).some((d) => d.phase7?.activityId === current.id) ||
         requests(repo, r.id).some(
           (q) => q.activityId === current.id && q.savedRollId,
-        )
+        ) ||
+        (hasCompletion(repo) &&
+          !!db
+            .prepare("SELECT 1 FROM phase7_effects WHERE activity_id=? LIMIT 1")
+            .get(current.id))
       )
         throw Error(
           "Saved dice or Push consequences already exist. Retain this plan, use the reviewed binding correction, or explicitly reset the test quarter. Plan revision cannot erase or reuse rolled results.",
@@ -290,6 +307,13 @@ export function executeGameplay(
         "plan_revision",
         JSON.stringify({
           activity: current,
+          decisions: hasCompletion(repo)
+            ? db
+                .prepare(
+                  "SELECT * FROM phase7_quarter_decisions WHERE activity_id=?",
+                )
+                .all(current.id)
+            : [],
           queue: requests(repo, r.id).filter(
             (q) => q.activityId === current.id,
           ),
@@ -297,6 +321,10 @@ export function executeGameplay(
         principal!.playerId,
         new Date().toISOString(),
       );
+      if (hasCompletion(repo))
+        db.prepare(
+          "DELETE FROM phase7_quarter_decisions WHERE activity_id=?",
+        ).run(current.id);
       for (const q of requests(repo, r.id).filter(
         (q) => q.activityId === current.id && q.status !== "superseded",
       ))
@@ -318,7 +346,7 @@ export function executeGameplay(
       const answer: GameplayAnswer = {
         status: "planned",
         activityId: current.id,
-        text: "This is the same saved activity plan. " + phase7Capability,
+        text: "This is the same saved activity plan. " + capability(repo),
       };
       ensureRollQueue(repo, r.id);
       saveReceipt(answer);
@@ -353,7 +381,7 @@ export function executeGameplay(
           {
             id: randomUUID(),
             kind: question ? "plan_choice" : "milestone_capability",
-            question: question ?? phase7Capability,
+            question: question ?? capability(repo),
             characterIds: missing.map((c) => c.id),
             status: "pending",
           },
@@ -397,7 +425,7 @@ export function executeGameplay(
             )
             .join("; ") +
           ". " +
-          phase7Capability,
+          capability(repo),
     };
     db.prepare("INSERT INTO phase7_events VALUES (?,?,?,?,?,?,?)").run(
       c.operationId,
@@ -415,7 +443,9 @@ export function executeGameplay(
       principal!.playerId,
       now,
     );
+    enrollActivity(repo, r.id, principal!.playerId);
     ensureRollQueue(repo, r.id);
+    ensureStationaryRequests(repo, r.id);
     saveReceipt(answer);
     db.exec("COMMIT");
     return {

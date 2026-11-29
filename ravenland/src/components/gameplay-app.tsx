@@ -1,4 +1,5 @@
 "use client";
+import { GameplayQuarter } from "./gameplay-quarter";
 import { GameplayRolls } from "./gameplay-rolls";
 import { SourcebookLibraryPanel } from "./sourcebook-library";
 import { useEffect, useState, useRef } from "react";
@@ -87,6 +88,52 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
   useEffect(() => {
     void load();
   }, [campaignId]); // The page reads Phase 7 only; it never creates a legacy activity form.
+  const currentView = useRef<View | null>(null);
+  currentView.current = view;
+  useEffect(() => {
+    const id = setInterval(async () => {
+      try {
+        const r = await fetch(
+            "/api/gameplay?" + new URLSearchParams({ campaignId }),
+            { cache: "no-store" },
+          ),
+          v = await r.json();
+        if (!r.ok) return;
+        const old = currentView.current;
+        if (
+          old &&
+          (old.campaignRevision !== v.campaignRevision ||
+            old.activity?.id !== v.activity?.id ||
+            old.activity?.revision !== v.activity?.revision)
+        ) {
+          const p = await fetch(
+            "/api/gameplay/presentation?" +
+              new URLSearchParams({ campaignId, actorId: v.actorId }),
+            { cache: "no-store" },
+          );
+          if (p.ok) setRecord(await p.json());
+          setView(v);
+          if (
+            old.activity?.id !== v.activity?.id ||
+            old.activity?.revision !== v.activity?.revision
+          )
+            setAssignments(
+              v.party.map(
+                (ch: View["party"][number]) =>
+                  v.activity?.assignments.find(
+                    (a: Assignment) => a.characterId === ch.id,
+                  ) ?? {
+                    characterId: ch.id,
+                    activity: "Rest",
+                    description: "",
+                  },
+              ),
+            );
+        }
+      } catch {}
+    }, 1600);
+    return () => clearInterval(id);
+  }, [campaignId]);
   async function submit(
     input:
       | { type: "declare"; text: string }
@@ -95,6 +142,38 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
     if (!view || busy) return;
     setBusy(true);
     setError("");
+    let commandView = view;
+    if (
+      view.completion &&
+      input.type === "declare" &&
+      /\b(complete|finish(?:ed)?|advance|settle in for the night|return to camp)\b/i.test(
+        input.text,
+      )
+    ) {
+      try {
+        const response = await fetch(
+            "/api/gameplay?" +
+              new URLSearchParams({ campaignId, actorId: view.actorId }),
+            { cache: "no-store" },
+          ),
+          fresh = await response.json();
+        if (!response.ok) throw Error(fresh.error);
+        if (
+          fresh.run?.id !== view.run?.id ||
+          fresh.activity?.id !== view.activity?.id ||
+          fresh.clock.quarter !== view.clock.quarter ||
+          fresh.clock.date !== view.clock.date
+        )
+          throw Error(
+            "The intended activity changed. Refresh before completing it.",
+          );
+        commandView = fresh;
+      } catch (e) {
+        setError((e as Error).message);
+        setBusy(false);
+        return;
+      }
+    }
     const key = JSON.stringify(input);
     if (retry.current?.key !== key)
       retry.current = {
@@ -104,8 +183,9 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
           campaignId,
           actorId: view.actorId,
           operationId: crypto.randomUUID(),
-          campaignRevision: view.campaignRevision,
-          activityRevision: view.activity?.revision ?? null,
+          campaignRevision: commandView.campaignRevision,
+          activityRevision: commandView.activity?.revision ?? null,
+          ...(view.activity ? { activityId: view.activity.id } : {}),
           runId: view.run?.id,
         },
       };
@@ -126,6 +206,14 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
         throw Error(v.error);
       }
       apply(v.view);
+      if (v.view.campaignRevision !== view.campaignRevision) {
+        const p = await fetch(
+          "/api/gameplay/presentation?" +
+            new URLSearchParams({ campaignId, actorId: v.view.actorId }),
+          { cache: "no-store" },
+        );
+        if (p.ok) setRecord(await p.json());
+      }
       setRevising(false);
       setAnswer(v.text);
       retry.current = null;
@@ -312,7 +400,11 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                   <dt>Campsite</dt>
                   <dd>{view.clock.campsite ?? "None established"}</dd>
                 </dl>
-                <p>{phase7Capability}</p>
+                <p>
+                  {view.completion
+                    ? "The Phase 7 engine applies verified stationary consequences and advances a ready, authorized quarter once."
+                    : phase7Capability}
+                </p>
               </section>
             ) : (
               <>
@@ -340,10 +432,12 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                     </ul>
                   )}
                   <p>
-                    Time has not advanced. Activity consequences remain
-                    unapplied.
+                    {view.completion
+                      ? "The current quarter advances only after its verified procedures and decisions are resolved."
+                      : "Time has not advanced. Activity consequences remain unapplied."}
                   </p>
                 </section>
+                <GameplayQuarter view={view} onChanged={() => void load()} />
                 <section
                   className="conversation phase7-conversation"
                   aria-label="Saved planning conversation"
@@ -370,7 +464,11 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                     </article>
                   )}
                   {view.events.map((e) => (
-                    <article className="message" key={e.id}>
+                    <article
+                      className="message"
+                      key={e.id}
+                      id={"phase7-event-" + e.id}
+                    >
                       <div className="message-text">
                         {e.input && (
                           <p>
@@ -383,12 +481,15 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                       </div>
                     </article>
                   ))}
-                  {answer && !view.events.some((e) => e.text === answer) && (
-                    <p role="status">{answer}</p>
-                  )}
+                  {answer &&
+                    !view.events.some(
+                      (e) =>
+                        e.text === answer || e.text.startsWith(answer + "\n"),
+                    ) && <p role="status">{answer}</p>}
                 </section>
                 {view.activity && view.rolls && (
                   <GameplayRolls
+                    unified={!!view.completion}
                     compact
                     key={view.run?.id ?? view.activity.id}
                     campaignId={campaignId}
@@ -434,7 +535,11 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                       </div>
                     </form>
                   </div>
-                  <p className="composer-footnote">{phase7Capability}</p>
+                  <p className="composer-footnote">
+                    {view.completion
+                      ? "The Phase 7 engine applies verified stationary consequences and advances a ready, authorized quarter once."
+                      : phase7Capability}
+                  </p>
                 </div>
                 <details open={revising || undefined} id="phase7-planner">
                   <summary>

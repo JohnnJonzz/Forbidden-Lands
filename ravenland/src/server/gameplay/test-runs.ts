@@ -132,6 +132,12 @@ function snapshot(repo: SqliteCampaignRepository, id: string) {
       "SELECT b.* FROM phase7_roll_bindings b JOIN phase7_roll_requests r ON r.id=b.request_id WHERE r.campaign_id=?",
     )
     .all(id);
+  if (versionsHaveCompletion(repo))
+    related.phase7_transition_narrations = repo.db
+      .prepare(
+        "SELECT n.* FROM phase7_transition_narrations n JOIN phase7_completions c ON c.id=n.completion_id WHERE c.campaign_id=?",
+      )
+      .all(id);
   return { record: repo.get(id)!, related };
 }
 export function resetPreview(
@@ -148,9 +154,12 @@ export function resetPreview(
   if (
     versions.some(
       (v) =>
-        !["001_foundation", "002_roll_queue", "003_test_runs"].includes(
-          String(v.version),
-        ),
+        ![
+          "001_foundation",
+          "002_roll_queue",
+          "003_test_runs",
+          "004_stationary_completion",
+        ].includes(String(v.version)),
     )
   )
     throw Error(
@@ -280,6 +289,12 @@ export function resetTest(
           },
         ],
       });
+    if (versionsHaveCompletion(repo))
+      repo.db
+        .prepare(
+          "UPDATE phase7_roll_bindings SET active=0 WHERE request_id IN (SELECT q.id FROM phase7_roll_requests q JOIN phase7_quarter_enrollment e ON e.activity_id=q.activity_id WHERE e.campaign_id=? AND e.run_id=?)",
+        )
+        .run(r.id, c.runId);
     db.prepare(
       "UPDATE phase7_roll_bindings SET active=0 WHERE request_id IN (SELECT id FROM phase7_roll_requests WHERE activity_id=?)",
     ).run(activity?.id ?? "");
@@ -318,4 +333,12 @@ export function resetTest(
     if (db.isTransaction) db.exec("ROLLBACK");
     throw e;
   }
+}
+
+function versionsHaveCompletion(repo: SqliteCampaignRepository) {
+  return !!repo.db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE name='phase7_quarter_enrollment'",
+    )
+    .get();
 }

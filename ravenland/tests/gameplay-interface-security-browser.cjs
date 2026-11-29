@@ -18,6 +18,10 @@ const { createSyntheticProfile } = require("../scripts/phase7-setup.ts"),
     repo = new SqliteCampaignRepository(p.database);
   upgradeRollQueue(repo, file);
   upgradeTestRuns(repo, file);
+  require("../src/server/gameplay/completion-upgrade.ts").upgradeCompletion(
+    repo,
+    file,
+  );
   const token = randomUUID() + randomUUID(),
     grants = [
       {
@@ -129,6 +133,60 @@ const { createSyntheticProfile } = require("../scripts/phase7-setup.ts"),
     assert.notEqual(denied.post, 200);
     assert.match(denied.postBody.error, /actual Table GM/);
     assert.equal(denied.legacy, 409);
+    for (const operation of ["complete", "automatic", "encounter"]) {
+      const result = await page.evaluate(
+        async ({ id, run, operation }) => {
+          const response = await fetch("/api/gameplay/quarter", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              campaignId: id,
+              actorId: "ilva",
+              runId: run,
+              operationId: crypto.randomUUID(),
+              activityId: null,
+              revision: 1,
+              operation,
+              ...(operation === "automatic"
+                ? { enabled: true }
+                : operation === "encounter"
+                  ? {
+                      disposition: "synthetic-waiver",
+                      reason: "Synthetic browser role check",
+                    }
+                  : {}),
+            }),
+          });
+          return { status: response.status, body: await response.json() };
+        },
+        { id: p.campaignId, run, operation },
+      );
+      assert.notEqual(result.status, 200);
+      assert.match(result.body.error, /actual.*Table GM/i);
+    }
+    const injuryDenied = await page.evaluate(
+      async ({ id, run }) => {
+        const r = await fetch("/api/gameplay/injuries", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            campaignId: id,
+            actorId: "ilva",
+            characterId: "ilva",
+            injuryId: crypto.randomUUID(),
+            runId: run,
+            operationId: crypto.randomUUID(),
+            operation: "void",
+            revision: 0,
+            reason: "Synthetic browser role check",
+          }),
+        });
+        return { status: r.status, body: await r.json() };
+      },
+      { id: p.campaignId, run },
+    );
+    assert.notEqual(injuryDenied.status, 200);
+    assert.match(injuryDenied.body.error, /actual Table GM/);
     assert.deepEqual(repo.get(p.campaignId), before);
     const unauth = await browser.newPage();
     await unauth.goto(url);

@@ -1,3 +1,7 @@
+import { hasCompletion, isCompletionActivity } from "./completion-upgrade";
+import { finishStationary, procedurePool } from "./stationary-procedures";
+import { stationaryRules } from "./stationary-rules";
+import { applyVerifiedStationaryEffects, attemptAutomatic } from "./completion";
 import { assertRun, testRun } from "./test-runs";
 import { randomUUID, randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -51,7 +55,7 @@ export function rollQueueView(repo: SqliteCampaignRepository, id: string) {
     cards = s.dice?.filter((d) => d.phase7?.activityId === a?.id) ?? [],
     pending = current.filter((r) => r.status !== "resolved");
   return {
-    runId: testRun(repo,id)?.id ?? null,
+    runId: testRun(repo, id)?.id ?? null,
     requests: list.map((r) => ({
       ...r,
       availableWillpower: Number(
@@ -82,7 +86,7 @@ export function rollQueueView(repo: SqliteCampaignRepository, id: string) {
         sources: r.sources,
       })),
       scope: "dice-procedures-only",
-      activityApplied: false,
+      activityApplied: !!a && isCompletionActivity(repo, a.id),
       committedTalentChanges: list.flatMap((r) =>
         r.interventions
           .filter((i) => i.kind === "talent")
@@ -109,8 +113,8 @@ export function rollQueueView(repo: SqliteCampaignRepository, id: string) {
       fullyResolved: !!a && a.status === "planned" && pending.length === 0,
       mechanicallyDetermined:
         !!a && a.status === "planned" && pending.length === 0,
-      durablyApplied: false,
-      completionEnabled: false,
+      durablyApplied: !!a && isCompletionActivity(repo, a.id),
+      completionEnabled: hasCompletion(repo),
       completionReceipt: null,
       aiRequests: Number(
         repo.db
@@ -273,6 +277,26 @@ function freshSpec(repo: SqliteCampaignRepository, r: RollRequest, s: Session) {
       throw Error(
         "The sheet, modifiers or source evidence changed. Use Recheck before rolling.",
       );
+  } else if (isCompletionActivity(repo, r.activityId)) {
+    stationaryRules(repo, r.campaignId);
+    if (r.expression?.kind === "pool") {
+      const sheet = sheetFor(s.characters.find((c) => c.id === r.characterId)!);
+      if (
+        ["strength", "agility", "wits", "empathy"].some(
+          (a) => Number(sheet[("attr-" + a) as keyof typeof sheet]) === 0,
+        )
+      )
+        throw Error(
+          "This character is Broken. Choose an able healer or resolve Broken recovery before rolling.",
+        );
+      if (
+        !sameExpression(
+          r.expression,
+          procedurePool(s, r.characterId, r.procedure),
+        )
+      )
+        throw Error("The follow-up pool changed. Recheck sheet and sources.");
+    }
   } else if (["forage-mishap", "forage-duration"].includes(r.procedure))
     sprainEvidence(repo, r.campaignId);
   else throw Error("This procedure needs mechanical review.");
@@ -428,6 +452,10 @@ function finalize(
           : "Saved procedural dice determined.",
     pending: [],
   };
+  if (isCompletionActivity(repo, r.activityId)) {
+    finishStationary(repo, r, card, s, successes);
+    return;
+  }
   if (r.procedure === "forage" && successes === 0) {
     const sources = sprainEvidence(repo, r.campaignId);
     followup(repo, r, "forage-mishap", sources);
@@ -527,7 +555,7 @@ export function executeRoll(
     fp = digest({ ...c, revision: undefined, playerId: principal!.playerId });
   db.exec("BEGIN IMMEDIATE");
   try {
-    assertRun(repo,c.campaignId,c.runId);
+    assertRun(repo, c.campaignId, c.runId);
     const old = db
       .prepare(
         "SELECT * FROM phase7_roll_commands WHERE campaign_id=? AND operation_id=?",
@@ -543,8 +571,27 @@ export function executeRoll(
         queue: rollQueueView(repo, c.campaignId),
       };
     }
-    const a = currentActivity(repo, c.campaignId),
-      record = repo.get(c.campaignId);
+    const record = repo.get(c.campaignId),
+      actual = currentActivity(repo, c.campaignId);
+    const a =
+      actual ??
+      (hasCompletion(repo) &&
+      record &&
+      c.operation === "roll" &&
+      !c.requestId &&
+      c.activityId === testRun(repo, c.campaignId)?.id
+        ? {
+            id: c.activityId,
+            status: "planned",
+            clockRef: {
+              date: record.session.campaign.date,
+              quarter: record.session.campaign.quarter,
+              hex: record.session.campaign.hex,
+              elapsedQuarters:
+                record.session.calendarState?.elapsedQuarters ?? null,
+            },
+          }
+        : null);
     if (!a || a.id !== c.activityId || a.status !== "planned" || !record)
       throw Error("Choose the current complete activity.");
     const clock = {
@@ -567,6 +614,10 @@ export function executeRoll(
     if (c.requestId && !r)
       throw Error("Request does not belong to the current activity.");
     if (r) {
+      if (r.gmOnly && !tableGM(repo, c.campaignId, principal).isTableGM)
+        throw Error(
+          "This hidden campsite procedure requires the actual Table GM.",
+        );
       if (r.revision !== c.revision)
         throw Error("Request revision changed. Refresh before continuing.");
       if (!active(r)) throw Error("This request was superseded.");
@@ -696,7 +747,12 @@ export function executeRoll(
           r,
           derivePool(repo, c.campaignId, s, r.characterId, r.activity),
         );
-      else if (["forage-mishap", "forage-duration"].includes(r.procedure)) {
+      else if (isCompletionActivity(repo, r.activityId)) {
+        stationaryRules(repo, c.campaignId);
+        if (r.expression?.kind === "pool")
+          r.expression = procedurePool(s, r.characterId, r.procedure);
+        r.review = null;
+      } else if (["forage-mishap", "forage-duration"].includes(r.procedure)) {
         r.sources = sprainEvidence(repo, c.campaignId);
         r.expression = { kind: "dice", expression: "D6" };
         r.review = null;
@@ -848,8 +904,11 @@ export function executeRoll(
       fp,
       JSON.stringify({ rollId }),
     );
+    applyVerifiedStationaryEffects(repo, c.campaignId);
+    const completion = attemptAutomatic(repo, c.campaignId);
     db.exec("COMMIT");
     return {
+      completion,
       replayed: false,
       rollId,
       queue: rollQueueView(repo, c.campaignId),
@@ -858,4 +917,45 @@ export function executeRoll(
     if (db.isTransaction) db.exec("ROLLBACK");
     throw e;
   }
+}
+
+export function rollQueueForPrincipal(
+  repo: SqliteCampaignRepository,
+  id: string,
+  principal: CharacterPrincipal | null,
+) {
+  const q = rollQueueView(repo, id);
+  if (!q || tableGM(repo, id, principal).isTableGM) return q;
+  const hidden = new Set(q.requests.filter((r) => r.gmOnly).map((r) => r.id));
+  const publicFinal = (r: {
+    procedure: string;
+    raw: { total: number | null } | null;
+    final: any;
+  }) =>
+    r.procedure === "forage-mishap" && r.raw?.total === 1 && r.final
+      ? {
+          ...r,
+          final: {
+            ...r.final,
+            summary:
+              "One unit of vegetables was found under the recorded mishap; no Food resource die was increased.",
+          },
+        }
+      : r;
+  return {
+    ...q,
+    requests: q.requests
+      .filter((r) => !hidden.has(r.id))
+      .map((r) => publicFinal(r) as typeof r),
+    savedRolls: q.savedRolls.filter(
+      (c) => !c.phase7?.requestId || !hidden.has(c.phase7.requestId),
+    ),
+    packet: {
+      ...q.packet,
+      procedures: q.packet.procedures
+        .filter((r) => !hidden.has(r.requestId))
+        .map((r) => publicFinal(r) as typeof r),
+      outstanding: q.packet.outstanding.filter((r) => !hidden.has(r.requestId)),
+    },
+  };
 }

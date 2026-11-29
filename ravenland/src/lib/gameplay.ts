@@ -67,6 +67,7 @@ const envelope = {
   actorId: z.string().min(1).max(100),
   operationId: id,
   runId: z.string().uuid().optional(),
+  activityId: z.string().uuid().optional(),
   campaignRevision: z.number().int().positive(),
   activityRevision: z.number().int().positive().nullable(),
 };

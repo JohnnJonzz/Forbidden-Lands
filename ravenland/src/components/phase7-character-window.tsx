@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useCampaign } from "@/hooks/use-campaign";
 import { SheetEmbed } from "./sheet-embed";
+import { Phase7InjuryReview } from "./phase7-injury-review";
 import { GameplayRolls } from "./gameplay-rolls";
 import type { gameplayView } from "@/server/gameplay/service";
 import type { DiceInput } from "@/lib/dice/schema";
@@ -16,6 +17,7 @@ export function Phase7CharacterWindow({
 }) {
   const storage = useCampaign(campaignId),
     [view, setView] = useState<ReturnType<typeof gameplayView> | null>(null),
+    [injuryId, setInjuryId] = useState<string | null>(null),
     [error, setError] = useState("");
   const pending = useRef(new Map<string, unknown>());
   const character = storage.record?.session.characters.find(
@@ -30,16 +32,33 @@ export function Phase7CharacterWindow({
         ),
         data = await response.json();
       if (!response.ok) throw Error(data.error);
-      setView(data);
+      setView((old) => {
+        if (old?.run?.id && old.run.id !== data.run?.id) {
+          setError(
+            "The test run changed. Reload this character window before any further action.",
+          );
+          return old;
+        }
+        return data;
+      });
     } catch (e) {
       setError(String(e));
     }
   }
   useEffect(() => {
     void refresh();
+    const id = setInterval(() => void refresh(), 1800);
+    return () => clearInterval(id);
   }, [campaignId, characterId]);
   async function onDice(
-    input: DiceInput | { type: "phase7"; expression: DiceSpec; rollId: string },
+    input:
+      | DiceInput
+      | {
+          type: "phase7";
+          expression: DiceSpec;
+          rollId: string;
+          binding?: { requestId: string | null; revision: number | null };
+        },
     operationId: string,
   ) {
     await storage.waitForSaves();
@@ -55,7 +74,7 @@ export function Phase7CharacterWindow({
       throw Error(
         "This test run changed. Reload this character window before rolling or editing the new run.",
       );
-    if (!v.activity || !v.rolls)
+    if ((!v.activity && !v.completion) || !v.rolls)
       throw Error("Save the current Phase 7 activity first.");
     let request = null,
       expression: DiceSpec | undefined,
@@ -106,7 +125,19 @@ export function Phase7CharacterWindow({
         throw Error(
           "Several requests match. Select the intended request in Pending Rolls.",
         );
-      request = matches[0] ?? null;
+      if (input.type === "phase7" && input.binding) {
+        request = input.binding.requestId
+          ? (v.rolls.requests.find((r) => r.id === input.binding!.requestId) ??
+            null)
+          : null;
+        if (
+          input.binding.requestId &&
+          (!request || request.revision !== input.binding.revision)
+        )
+          throw Error(
+            "This linked request changed. Refresh the roller before submitting.",
+          );
+      } else request = matches[0] ?? null;
     } else if (input.type === "push") {
       operation = "push";
       request =
@@ -123,7 +154,7 @@ export function Phase7CharacterWindow({
       );
     const body = {
       campaignId,
-      activityId: v.activity.id,
+      activityId: v.activity?.id ?? v.run!.id,
       actorId: characterId,
       operationId,
       runId: v.run?.id,
@@ -158,12 +189,33 @@ export function Phase7CharacterWindow({
     <main className={styles.shell}>
       <h1>{character?.name ?? "Character sheet"}</h1>
       <a href={`/campaigns/${campaignId}/play`}>Return to campaign</a>
-      <p>
-        Use Pending Rolls below for the verified pool and linked procedural
-        dice. The sheet’s existing skill controls also save server-generated
-        results; an exact single compatible request can bind automatically.
-        Resource consumption and combat preparation are outside 7.0B.
-      </p>
+      {view?.completion ? (
+        <p>
+          Use the sheet’s Dice Roller for linked procedures and miscellaneous
+          dice. Decisions remain in Pending Rolls; verified consequences are
+          saved by the rules engine.
+        </p>
+      ) : (
+        <p>
+          Use Pending Rolls below for the verified pool and linked procedural
+          dice. The sheet’s existing skill controls also save server-generated
+          results; an exact single compatible request can bind automatically.
+          Resource consumption and combat preparation are outside 7.0B.
+        </p>
+      )}
+      {injuryId && view && (
+        <Phase7InjuryReview
+          view={view}
+          characterId={characterId}
+          injuryId={injuryId}
+          onClose={() => setInjuryId(null)}
+          onSaved={() => {
+            void storage.reload(false);
+            void refresh();
+            setInjuryId(null);
+          }}
+        />
+      )}
       {error && <p role="alert">{error}</p>}
       {view?.activity && view.rolls && (
         <GameplayRolls
@@ -173,6 +225,7 @@ export function Phase7CharacterWindow({
           actorId={characterId}
           isTableGM={view.isTableGM}
           initial={view.rolls}
+          unified={!!view.completion}
           characterId={characterId}
           onChanged={() => {
             void storage.reload(false);
@@ -190,8 +243,49 @@ export function Phase7CharacterWindow({
           }
           dice={storage.record?.session.dice ?? []}
           onDice={onDice}
-          onPhase7Roll={(expression, rollId, operationId) =>
-            onDice({ type: "phase7", expression, rollId }, operationId)
+          phase7Roller={
+            view?.completion && view.rolls
+              ? {
+                  requests: view.rolls.requests,
+                  isTableGM: view.isTableGM,
+                  preferredId:
+                    typeof window !== "undefined"
+                      ? (new URLSearchParams(window.location.search).get(
+                          "request",
+                        ) ?? undefined)
+                      : undefined,
+                }
+              : undefined
+          }
+          onPhase7Link={async (rollId, requestId, revision, rollRevision) => {
+            const response = await fetch("/api/gameplay/rolls", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  campaignId,
+                  activityId: view!.activity!.id,
+                  actorId: characterId,
+                  operationId: crypto.randomUUID(),
+                  runId: view!.run!.id,
+                  operation: "link",
+                  requestId,
+                  revision,
+                  rollId,
+                  rollRevision,
+                }),
+              }),
+              v = await response.json();
+            if (!response.ok) throw Error(v.error);
+            await refresh();
+            await storage.reload(false);
+          }}
+          onReviewInjury={
+            view?.completion && view.isTableGM
+              ? (id) => setInjuryId(id)
+              : undefined
+          }
+          onPhase7Roll={(expression, rollId, operationId, binding) =>
+            onDice({ type: "phase7", expression, rollId, binding }, operationId)
           }
           legacyGameplay={false}
         />
