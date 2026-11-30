@@ -154,3 +154,23 @@ button.party-member{width:100%;padding:4px 0;border:0;background:transparent;tex
 .phase7-content section[aria-label="Pending Rolls"] button {background:#36372b;border:1px solid #5c5a43;border-radius:4px;color:#ddd3b7;padding:7px 10px;margin:4px;cursor:pointer;}
 .phase7-content button:disabled {opacity:.5;cursor:default;}
 .phase7-content details:not([open])>summary {list-style:revert;}
+
+/* The entire scene through the divider is fixed; one gameplay scroll pane follows. */
+.fixed-conversation {overflow:hidden;min-height:0;}
+.fixed-conversation>.nav-tabs {flex-shrink:0;}
+.conversation-layout {display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;padding-bottom:0;}
+.conversation-layout>.phase7-conversation-frame {display:flex;flex-direction:column;flex:1;min-height:0;}
+.phase7-conversation-frame>.session-divider,.phase7-conversation-frame>.phase7-quarter {flex-shrink:0;}
+.conversation-layout .session-divider {margin:12px 0;}
+.conversation-layout .phase7-quarter {padding:10px 16px;}
+.conversation-layout .phase7-quarter h2 {margin:4px 0;}
+.conversation-layout .phase7-quarter p {margin:4px 0;}
+.conversation-layout .phase7-gameplay-scroll {flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin;padding-right:8px;scroll-padding:12px;}
+.conversation-layout .phase7-conversation {height:auto;min-height:0;overflow:visible;flex:none;padding-top:0;}
+.conversation-layout .composer-area {flex-shrink:0;background:var(--bg);padding:8px 0 max(8px,env(safe-area-inset-bottom));}
+.conversation-layout .composer textarea {min-height:48px;max-height:100px;}
+.conversation-layout .composer-footnote {margin:4px 0;font-size:10px;}
+.conversation-layout .message {overflow-wrap:anywhere;}
+[aria-label="Campaign Journal and memory"] textarea {display:block;min-height:100px;width:100%;background:#211f1b;color:var(--text);}
+@media(max-width:760px){.conversation-layout{padding:8px 12px 0}.conversation-layout .phase7-quarter {padding:8px 12px}.conversation-layout .phase7-quarter h2{font-size:1.05rem}.conversation-layout .phase7-quarter p{font-size:12px}.conversation-layout .composer-header,.conversation-layout .composer-footnote {display:none}.conversation-layout .composer-area{padding-top:6px}.conversation-layout .session-divider{margin:8px 0;font-size:8px}.conversation-layout .message{display:block}.conversation-layout .message time{font-size:11px}.conversation-layout .message p{margin:5px 0}}
+@media(max-height:560px){.fixed-conversation{overflow-y:auto}.conversation-layout{display:block;flex:none;overflow:visible}.conversation-layout>.phase7-conversation-frame{display:block}.conversation-layout .phase7-gameplay-scroll{overflow:visible}.conversation-layout .composer-area{position:sticky;bottom:0}}

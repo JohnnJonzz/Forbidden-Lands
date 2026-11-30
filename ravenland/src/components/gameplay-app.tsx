@@ -1,4 +1,5 @@
 "use client";
+import { CampaignKnowledge } from "./campaign-knowledge";
 import { ImageLibraryPanel } from "./image-library-panel";
 import { SharedPlayPanel } from "./shared-play-panel";
 import { GameplayQuarter } from "./gameplay-quarter";
@@ -91,6 +92,17 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
   useEffect(() => {
     void load();
   }, [campaignId]); // The page reads Phase 7 only; it never creates a legacy activity form.
+  const transcriptPane = useRef<HTMLDivElement | null>(null);
+  const followLatest = useRef(true);
+  useEffect(() => {
+    if (panel !== "Conversation" || !followLatest.current) return;
+    const frame = requestAnimationFrame(() => {
+      transcriptPane.current
+        ?.querySelector(".phase7-conversation .message:last-of-type")
+        ?.scrollIntoView({ block: "end" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [panel, record?.session.messages.length]);
   const currentView = useRef<View | null>(null);
   currentView.current = view;
   useEffect(() => {
@@ -144,6 +156,7 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
       | { type: "plan" | "revise"; assignments: Assignment[] },
   ) {
     if (!view || busy) return;
+    followLatest.current = true;
     setBusy(true);
     setError("");
     let commandView = view;
@@ -219,6 +232,7 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
         if (p.ok) setRecord(await p.json());
       }
       setRevising(false);
+      followLatest.current = true;
       setAnswer(v.providerError ? "" : v.text);
       if (v.providerError) setError(v.providerError.message);
       retry.current = null;
@@ -274,7 +288,14 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
             onClick={() => setMobile(false)}
           />
         )}
-        <main className="main-column phase7-main">
+        <main
+          className={
+            "main-column phase7-main" +
+            (panel === "Conversation" && view.gmFoundation
+              ? " fixed-conversation"
+              : "")
+          }
+        >
           <nav className="nav-tabs" aria-label="Campaign tools">
             <div className="story-tab">
               <Feather size={16} />
@@ -297,7 +318,14 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
               ))}
             </div>
           </nav>
-          <div className="phase7-content">
+          <div
+            className={
+              "phase7-content" +
+              (panel === "Conversation" && view.gmFoundation
+                ? " conversation-layout"
+                : "")
+            }
+          >
             {error && (
               <div role="alert" className="storage-error">
                 {error}{" "}
@@ -321,32 +349,49 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                 />
               </section>
             ) : panel === "Journal" ? (
-              <section>
-                <h2>Journal & history</h2>
-                {record.session.journal.map((e) => (
-                  <article key={e.id}>
-                    <h3>{e.title}</h3>
-                    <p>{e.text}</p>
-                  </article>
-                ))}
-                {record.session.messages.map((e) => (
-                  <article key={e.id}>
-                    <b>{e.author}</b>
-                    <p>{e.text}</p>
-                  </article>
-                ))}
-                {view.events
-                  .filter(
-                    (e) => !view.sharedPlay || e.kind !== "quarter_completed",
-                  )
-                  .map((e) => (
+              view.campaignKnowledge ? (
+                <CampaignKnowledge
+                  view={view}
+                  onChanged={() => void load()}
+                  onOpenSource={(id) => {
+                    setPanel("Conversation");
+                    setTimeout(
+                      () =>
+                        document
+                          .getElementById("message-" + id)
+                          ?.scrollIntoView({ block: "center" }),
+                      100,
+                    );
+                  }}
+                />
+              ) : (
+                <section>
+                  <h2>Journal & history</h2>
+                  {record.session.journal.map((e) => (
                     <article key={e.id}>
-                      <b>{e.kind.replaceAll("_", " ")}</b>
-                      <p>{e.input}</p>
+                      <h3>{e.title}</h3>
                       <p>{e.text}</p>
                     </article>
                   ))}
-              </section>
+                  {record.session.messages.map((e) => (
+                    <article key={e.id}>
+                      <b>{e.author}</b>
+                      <p>{e.text}</p>
+                    </article>
+                  ))}
+                  {view.events
+                    .filter(
+                      (e) => !view.sharedPlay || e.kind !== "quarter_completed",
+                    )
+                    .map((e) => (
+                      <article key={e.id}>
+                        <b>{e.kind.replaceAll("_", " ")}</b>
+                        <p>{e.input}</p>
+                        <p>{e.text}</p>
+                      </article>
+                    ))}
+                </section>
+              )
             ) : panel === "Characters" ? (
               <section>
                 <h2>The party</h2>
@@ -458,7 +503,7 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                 </p>
               </section>
             ) : (
-              <>
+              <div className="phase7-conversation-frame">
                 <section className="phase7-quarter" aria-label="Saved activity">
                   <div>
                     <span className="eyebrow">
@@ -498,124 +543,277 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                           : "Time has not advanced. Activity consequences remain unapplied."}
                   </p>
                 </section>
-                {!view.gmFoundation &&
-                  (view.sharedPlay ? (
+                <div className="session-divider">
+                  <span />A NEW PATH UNFOLDS
+                  <span />
+                </div>
+
+                <div
+                  className="phase7-gameplay-scroll"
+                  ref={transcriptPane}
+                  onScroll={() => {
+                    const pane = transcriptPane.current,
+                      last = pane?.querySelector(
+                        ".phase7-conversation .message:last-of-type",
+                      );
+                    if (pane && last) {
+                      const p = pane.getBoundingClientRect(),
+                        r = last.getBoundingClientRect();
+                      followLatest.current =
+                        r.bottom <= p.bottom + 80 && r.bottom >= p.top;
+                    }
+                  }}
+                  tabIndex={0}
+                  aria-label="Scrollable adventure"
+                >
+                  {!view.gmFoundation &&
+                    (view.sharedPlay ? (
+                      <SharedPlayPanel
+                        view={view}
+                        onChanged={() => void load()}
+                      />
+                    ) : (
+                      <GameplayQuarter
+                        view={view}
+                        onChanged={() => void load()}
+                      />
+                    ))}
+                  <section
+                    className="conversation phase7-conversation"
+                    aria-label="Saved planning conversation"
+                    role="log"
+                  >
+                    {!view.events.length && (
+                      <article className="message">
+                        <div className="message-text">
+                          <b>Game Master</b>
+                          <p>
+                            The party is at {view.clock.location}, in the{" "}
+                            {view.clock.terrain}. It is {view.clock.quarter}.
+                            What does the party do?
+                          </p>
+                          <p>
+                            {view.gmFoundation ? (
+                              "Describe what your character does or ask the GM about the scene."
+                            ) : (
+                              <>
+                                Declare one stationary activity per character.
+                                Example: {example}
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </article>
+                    )}
+                    {view.sharedPlay &&
+                      record.session.messages
+                        .filter(
+                          (m) =>
+                            !(
+                              view.sharedPlay &&
+                              m.role === "player" &&
+                              /^Pending dice:/.test(m.text)
+                            ),
+                        )
+                        .map((m) => (
+                          <article
+                            id={"message-" + m.id}
+                            key={m.id}
+                            className="message"
+                          >
+                            <b>{m.author}:</b>
+                            {m.createdAt && (
+                              <time
+                                dateTime={m.createdAt}
+                                style={{ marginLeft: "0.5rem" }}
+                              >
+                                {new Date(m.createdAt).toLocaleTimeString([], {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}
+                              </time>
+                            )}
+                            <p>{m.text}</p>
+                            {m.sceneImageId && (
+                              <img
+                                style={{ maxWidth: "100%" }}
+                                src={
+                                  "/api/images/" +
+                                  m.sceneImageId +
+                                  "?campaignId=" +
+                                  campaignId
+                                }
+                                alt={m.text}
+                              />
+                            )}
+                          </article>
+                        ))}
+                    {view.events
+                      .filter(
+                        (e) =>
+                          !view.gmFoundation &&
+                          (!view.sharedPlay || e.kind !== "quarter_completed"),
+                      )
+                      .map((e) => (
+                        <article
+                          className="message"
+                          key={e.id}
+                          id={"phase7-event-" + e.id}
+                        >
+                          <div className="message-text">
+                            {e.input && (
+                              <p>
+                                <b>Party:</b> {e.input}
+                              </p>
+                            )}
+                            <p>
+                              <b>Game Master:</b> {e.text}
+                            </p>
+                          </div>
+                        </article>
+                      ))}
+                    {answer &&
+                      !record.session.messages.some((m) => m.text === answer) &&
+                      !view.events.some(
+                        (e) =>
+                          e.text === answer || e.text.startsWith(answer + "\n"),
+                      ) && <p role="status">{answer}</p>}
+                  </section>
+                  {!view.sharedPlay && view.activity && view.rolls && (
+                    <GameplayRolls
+                      unified={!!view.completion}
+                      compact
+                      key={view.run?.id ?? view.activity.id}
+                      campaignId={campaignId}
+                      activity={view.activity}
+                      party={view.party}
+                      actorId={view.actorId}
+                      isTableGM={view.isTableGM}
+                      initial={view.rolls}
+                      onChanged={() => void load()}
+                    />
+                  )}
+                  {view.gmFoundation && (
                     <SharedPlayPanel
                       view={view}
                       onChanged={() => void load()}
                     />
-                  ) : (
-                    <GameplayQuarter
-                      view={view}
-                      onChanged={() => void load()}
-                    />
-                  ))}
-                <section
-                  className="conversation phase7-conversation"
-                  aria-label="Saved planning conversation"
-                  role="log"
-                >
-                  <div className="session-divider">
-                    <span />A NEW PATH UNFOLDS
-                    <span />
-                  </div>
-                  {!view.events.length && (
-                    <article className="message">
-                      <div className="message-text">
-                        <b>Game Master</b>
-                        <p>
-                          The party is at {view.clock.location}, in the{" "}
-                          {view.clock.terrain}. It is {view.clock.quarter}. What
-                          does the party do?
-                        </p>
-                        <p>
-                          {view.gmFoundation ? (
-                            "Describe what your character does or ask the GM about the scene."
-                          ) : (
-                            <>
-                              Declare one stationary activity per character.
-                              Example: {example}
-                            </>
-                          )}
-                        </p>
-                      </div>
-                    </article>
                   )}
-                  {view.sharedPlay &&
-                    record.session.messages.map((m) => (
-                      <article key={m.id} className="message">
-                        <b>{m.author}:</b>
-                        {m.createdAt && (
-                          <time
-                            dateTime={m.createdAt}
-                            style={{ marginLeft: "0.5rem" }}
-                          >
-                            {new Date(m.createdAt).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </time>
-                        )}
-                        <p>{m.text}</p>
-                        {m.sceneImageId && (
-                          <img
-                            style={{ maxWidth: "100%" }}
-                            src={
-                              "/api/images/" +
-                              m.sceneImageId +
-                              "?campaignId=" +
-                              campaignId
+                  <details open={revising || undefined} id="phase7-planner">
+                    <summary>
+                      Optional activity planner
+                      {revising ? " · Revise Activity Plan" : ""}
+                    </summary>
+                    <p>
+                      {revising
+                        ? "Review every assignment. Revision is allowed only before saved dice."
+                        : "This saves the same activity as conversation."}
+                    </p>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void submit({
+                          type: revising ? "revise" : "plan",
+                          assignments,
+                        });
+                      }}
+                    >
+                      {assignments.map((a, i) => (
+                        <label key={a.characterId}>
+                          {view.party.find((c) => c.id === a.characterId)?.name}
+                          <select
+                            aria-label={
+                              view.party.find((c) => c.id === a.characterId)
+                                ?.name
                             }
-                            alt={m.text}
-                          />
-                        )}
-                      </article>
-                    ))}
-                  {view.events
-                    .filter(
-                      (e) =>
-                        !view.gmFoundation &&
-                        (!view.sharedPlay || e.kind !== "quarter_completed"),
-                    )
-                    .map((e) => (
-                      <article
-                        className="message"
-                        key={e.id}
-                        id={"phase7-event-" + e.id}
-                      >
-                        <div className="message-text">
-                          {e.input && (
-                            <p>
-                              <b>Party:</b> {e.input}
-                            </p>
+                            value={a.activity}
+                            onChange={(e) =>
+                              setAssignments((old) =>
+                                old.map((v, j) =>
+                                  j === i
+                                    ? {
+                                        ...v,
+                                        activity: e.target
+                                          .value as Assignment["activity"],
+                                      }
+                                    : v,
+                                ),
+                              )
+                            }
+                          >
+                            {stationaryActivities.map((x) => (
+                              <option key={x}>{x}</option>
+                            ))}
+                          </select>
+                          {a.activity === "Other" && (
+                            <input
+                              aria-label="Other activity description"
+                              value={a.description}
+                              onChange={(e) =>
+                                setAssignments((old) =>
+                                  old.map((v, j) =>
+                                    j === i
+                                      ? { ...v, description: e.target.value }
+                                      : v,
+                                  ),
+                                )
+                              }
+                            />
                           )}
-                          <p>
-                            <b>Game Master:</b> {e.text}
-                          </p>
-                        </div>
-                      </article>
-                    ))}
-                  {answer &&
-                    !record.session.messages.some((m) => m.text === answer) &&
-                    !view.events.some(
-                      (e) =>
-                        e.text === answer || e.text.startsWith(answer + "\n"),
-                    ) && <p role="status">{answer}</p>}
-                </section>
-                {!view.sharedPlay && view.activity && view.rolls && (
-                  <GameplayRolls
-                    unified={!!view.completion}
-                    compact
-                    key={view.run?.id ?? view.activity.id}
-                    campaignId={campaignId}
-                    activity={view.activity}
-                    party={view.party}
-                    actorId={view.actorId}
-                    isTableGM={view.isTableGM}
-                    initial={view.rolls}
-                    onChanged={() => void load()}
+                        </label>
+                      ))}
+                      <button className="quiet-button" disabled={busy}>
+                        {revising
+                          ? "Confirm revised activity plan"
+                          : "Save party plan"}
+                      </button>
+                      {revising && (
+                        <button
+                          type="button"
+                          className="quiet-button"
+                          onClick={() => setRevising(false)}
+                        >
+                          Cancel revision
+                        </button>
+                      )}
+                    </form>
+                  </details>
+                  <GameplayTesting
+                    view={view}
+                    onChanged={() => {
+                      retry.current = null;
+                      setRevising(false);
+                      void load();
+                    }}
+                    onRevise={() => {
+                      setRevising(true);
+                      document
+                        .getElementById("phase7-planner")
+                        ?.scrollIntoView({ block: "center" });
+                    }}
                   />
-                )}
+                  <details>
+                    <summary>Advanced Diagnostics</summary>
+                    <p>
+                      Phase {view.milestone} · activity{" "}
+                      <span data-testid="activity-id">
+                        {view.activity?.id ?? "none"}
+                      </span>{" "}
+                      · revision {view.activity?.revision ?? 0}
+                    </p>
+                    <pre>
+                      {JSON.stringify(
+                        {
+                          run: view.run,
+                          blockers: view.blockers,
+                          capabilities: view.capabilities,
+                        },
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  </details>
+                </div>
                 <div className="composer-area">
                   <div className="composer">
                     <div className="composer-header">
@@ -656,123 +854,7 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                       : phase7Capability}
                   </p>
                 </div>
-                {view.gmFoundation && (
-                  <SharedPlayPanel view={view} onChanged={() => void load()} />
-                )}
-                <details open={revising || undefined} id="phase7-planner">
-                  <summary>
-                    Optional activity planner
-                    {revising ? " · Revise Activity Plan" : ""}
-                  </summary>
-                  <p>
-                    {revising
-                      ? "Review every assignment. Revision is allowed only before saved dice."
-                      : "This saves the same activity as conversation."}
-                  </p>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void submit({
-                        type: revising ? "revise" : "plan",
-                        assignments,
-                      });
-                    }}
-                  >
-                    {assignments.map((a, i) => (
-                      <label key={a.characterId}>
-                        {view.party.find((c) => c.id === a.characterId)?.name}
-                        <select
-                          aria-label={
-                            view.party.find((c) => c.id === a.characterId)?.name
-                          }
-                          value={a.activity}
-                          onChange={(e) =>
-                            setAssignments((old) =>
-                              old.map((v, j) =>
-                                j === i
-                                  ? {
-                                      ...v,
-                                      activity: e.target
-                                        .value as Assignment["activity"],
-                                    }
-                                  : v,
-                              ),
-                            )
-                          }
-                        >
-                          {stationaryActivities.map((x) => (
-                            <option key={x}>{x}</option>
-                          ))}
-                        </select>
-                        {a.activity === "Other" && (
-                          <input
-                            aria-label="Other activity description"
-                            value={a.description}
-                            onChange={(e) =>
-                              setAssignments((old) =>
-                                old.map((v, j) =>
-                                  j === i
-                                    ? { ...v, description: e.target.value }
-                                    : v,
-                                ),
-                              )
-                            }
-                          />
-                        )}
-                      </label>
-                    ))}
-                    <button className="quiet-button" disabled={busy}>
-                      {revising
-                        ? "Confirm revised activity plan"
-                        : "Save party plan"}
-                    </button>
-                    {revising && (
-                      <button
-                        type="button"
-                        className="quiet-button"
-                        onClick={() => setRevising(false)}
-                      >
-                        Cancel revision
-                      </button>
-                    )}
-                  </form>
-                </details>
-                <GameplayTesting
-                  view={view}
-                  onChanged={() => {
-                    retry.current = null;
-                    setRevising(false);
-                    void load();
-                  }}
-                  onRevise={() => {
-                    setRevising(true);
-                    document
-                      .getElementById("phase7-planner")
-                      ?.scrollIntoView({ block: "center" });
-                  }}
-                />
-                <details>
-                  <summary>Advanced Diagnostics</summary>
-                  <p>
-                    Phase {view.milestone} · activity{" "}
-                    <span data-testid="activity-id">
-                      {view.activity?.id ?? "none"}
-                    </span>{" "}
-                    · revision {view.activity?.revision ?? 0}
-                  </p>
-                  <pre>
-                    {JSON.stringify(
-                      {
-                        run: view.run,
-                        blockers: view.blockers,
-                        capabilities: view.capabilities,
-                      },
-                      null,
-                      2,
-                    )}
-                  </pre>
-                </details>
-              </>
+              </div>
             )}
           </div>
         </main>

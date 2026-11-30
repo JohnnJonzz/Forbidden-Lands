@@ -1,3 +1,4 @@
+import {AIError} from "@/server/ai/config";
 import {privateCharacterRecord} from '@/server/creatures/context';
 import {isTrustedLocalRequest} from '@/server/local-play';
 import {createCampaign} from '@/server/campaign-lifecycle';

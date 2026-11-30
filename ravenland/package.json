@@ -126,7 +126,7 @@
     "test:gameplay-interface:security-browser": "node --import tsx tests/gameplay-interface-security-browser.cjs",
     "test:gameplay-completion": "tsx --test tests/stationary-completion.integration.ts",
     "test:gameplay-completion:browser": "node --import tsx tests/stationary-completion-browser.cjs",
-    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts tests/shared-play.integration.ts tests/gm-foundation.integration.ts tests/shared-narration.integration.ts",
+    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts tests/shared-play.integration.ts tests/gm-foundation.integration.ts tests/shared-narration.integration.ts tests/campaign-knowledge.integration.ts",
     "test:cold-followups": "tsx --test tests/cold-followups.integration.ts",
     "test:cold-followups:browser": "node --import tsx tests/cold-followups-browser.cjs",
     "phase7:shared-play": "tsx scripts/phase7-shared-play.ts",
@@ -138,7 +138,10 @@
     "phase7:ai-status": "tsx scripts/phase7-ai-status.ts",
     "test:shared-narration": "tsx --test tests/shared-narration.integration.ts",
     "test:shared-narration:browser": "node --import tsx tests/shared-narration-browser.cjs",
-    "test:shared-narration:live": "node --import tsx tests/shared-narration-browser.cjs --live"
+    "test:shared-narration:live": "node --import tsx tests/shared-narration-browser.cjs --live",
+    "phase7:campaign-knowledge": "tsx scripts/phase7-campaign-knowledge.ts",
+    "test:campaign-knowledge": "tsx --test tests/campaign-knowledge.integration.ts",
+    "test:campaign-knowledge:browser": "node --import tsx tests/campaign-knowledge-browser.cjs"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

@@ -1,3 +1,4 @@
+import {knowledgeEnabled} from "./knowledge";
 import {gmEnabled,gmTurnView} from "./gm-turns";
 import { sharedEnabled } from "./shared-store";
 import { enrollActivity, quarterView, quarterForPrincipal } from "./completion";
@@ -106,6 +107,7 @@ export function gameplayView(
     stale = !!state && hash(state.clockRef) !== hash(clock);
   const queue = rollQueueForPrincipal(repo, id, principal);
   return {
+    campaignKnowledge:knowledgeEnabled(repo,id),
     gmFoundation: gmEnabled(repo,id),
     gmTurns:gmTurnView(repo,id),
     sharedPlay: sharedEnabled(repo, id),

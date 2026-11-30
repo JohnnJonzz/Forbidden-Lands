@@ -1,3 +1,9 @@
+import {
+  knowledgeEnabled,
+  knowledgeContext,
+  captureKnowledgeSafely,
+  publicJournal,
+} from "./knowledge";
 import { calendarView } from "../../lib/campaign-calendar";
 import { SqliteMemoryRepository } from "../ai/memory";
 import { occupiedCamp } from "../../lib/campsites";
@@ -238,20 +244,20 @@ export function gmContext(
     ...compact,
     conversation: repo
       .get(id)!
-      .session.messages.slice(-24)
+      .session.messages.slice(knowledgeEnabled(repo, id) ? -16 : -24)
       .map((m) => ({
+        id: m.id,
         role: m.role,
         author: m.author,
-        text: m.text.slice(0, 2000),
+        text: m.text.slice(0, knowledgeEnabled(repo, id) ? 1200 : 2000),
         playerId: m.playerId,
         characterId: m.characterId,
         createdAt: m.createdAt,
       })),
     calendar: calendarView(repo.get(id)!.session),
     objective: repo.get(id)!.session.campaign.objective.slice(0, 1000),
-    journal: repo
-      .get(id)!
-      .session.journal.slice(-6)
+    journal: publicJournal(repo.get(id)!.session)
+      .slice(-6)
       .map((j) => ({ id: j.id, title: j.title, text: j.text.slice(0, 2000) })),
     memories: new SqliteMemoryRepository(repo)
       .retrieve(id, query, state.clock.hex)
@@ -262,7 +268,13 @@ export function gmContext(
         summary: m.summary.slice(0, 2000),
         category: m.category,
         status: m.status,
+        knowledgeKind:
+          m.knowledgeKind ??
+          (m.category === "Rumor" ? "rumor" : "legacy_unclassified"),
+        source: m.source,
       })),
+    knowledgeCaptureEnabled: knowledgeEnabled(repo, id),
+    ...knowledgeContext(repo, id, query),
     clock: {
       date: state.clock.date,
       quarter: state.clock.quarter,
@@ -701,6 +713,14 @@ export async function submitBatch(
         : {}),
     });
     writeStationarySession(repo, c.campaignId, s);
+    const knowledgeCapture = captureKnowledgeSafely(
+      repo,
+      c.campaignId,
+      c.runId,
+      c.operationId,
+      c.operationId,
+      narrative.reply?.knowledge,
+    );
     db.prepare(
       "UPDATE phase7_shared_batches SET status=?,text=?,packet_json=?,model_calls=? WHERE id=?",
     ).run(
@@ -708,6 +728,7 @@ export async function submitBatch(
       text,
       JSON.stringify({
         ...packet,
+        knowledgeCapture,
         providerDiagnostics: narrative.diagnostics,
         providerError: narrative.error,
         references: undefined,
@@ -992,6 +1013,14 @@ export async function sharedConverse(
       },
     );
     writeStationarySession(repo, c.campaignId, s);
+    const knowledgeCapture = captureKnowledgeSafely(
+      repo,
+      c.campaignId,
+      c.runId,
+      c.operationId,
+      s.messages.at(-1)!.id,
+      narrative.reply?.knowledge,
+    );
     repo.db
       .prepare(
         "UPDATE phase7_shared_batches SET text=?,status=?,packet_json=?,model_calls=? WHERE id=?",
@@ -1004,6 +1033,7 @@ export async function sharedConverse(
           requestedAt,
           requested,
           providerError: narrative.error,
+          knowledgeCapture,
           providerDiagnostics: narrative.diagnostics,
         }),
         narrative.diagnostics.attempted ? 1 : 0,
