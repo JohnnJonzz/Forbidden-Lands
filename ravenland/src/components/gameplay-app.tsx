@@ -219,9 +219,10 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
         if (p.ok) setRecord(await p.json());
       }
       setRevising(false);
-      setAnswer(v.text);
+      setAnswer(v.providerError ? "" : v.text);
+      if (v.providerError) setError(v.providerError.message);
       retry.current = null;
-      if (input.type === "declare") setText("");
+      if (input.type === "declare" && !v.providerError) setText("");
     } catch (e) {
       setError(
         e instanceof Error

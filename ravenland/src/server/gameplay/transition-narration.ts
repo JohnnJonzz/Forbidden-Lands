@@ -1,3 +1,4 @@
+import { SharedGMFailure } from "./shared-provider";
 import {
   gmEnabled,
   gmLane,
@@ -67,6 +68,7 @@ export async function narrateTransition(
     );
     return;
   }
+  const shared = sharedEnabled(repo, id);
   const config = serverAIConfig(),
     configured =
       !!narrator || (config.provider === "openai" && config.configured);
@@ -74,9 +76,12 @@ export async function narrateTransition(
     .prepare(
       "UPDATE phase7_transition_narrations SET status=?,model_calls=? WHERE completion_id=? AND status='pending'",
     )
-    .run(configured ? "processing" : "fallback", configured ? 1 : 0, row.id);
-  if (!claim.changes || !configured) return;
-  const shared = sharedEnabled(repo, id);
+    .run(
+      shared || configured ? "processing" : "fallback",
+      configured ? 1 : 0,
+      row.id,
+    );
+  if (!claim.changes || (!shared && !configured)) return;
   const fallback = String(row.text);
   const safePacket = {
     from: packet.from,
@@ -113,11 +118,12 @@ export async function narrateTransition(
         }
       : safePacket;
   let text = fallback,
-    status = "fallback";
+    status = "fallback",
+    modelCalls = configured ? 1 : 0;
   try {
     const scene = await (
       narrator ??
-      (gmEnabled(repo, id)
+      (shared
         ? async (data: unknown) => (await tellGM(data)).text
         : async (data) => {
             const r = await new OpenAI({
@@ -141,7 +147,7 @@ export async function narrateTransition(
           })
     )(modelPacket);
     if (
-      scene.length <= 1600 &&
+      scene.length <= (shared ? 8000 : 1600) &&
       (shared ||
         !/\b(snake|wolf|bear|animal|creature|enemy|ambush|stranger|traveler|rider|merchant|monster|undead|demon|threat|appears?|approaches?|camp|forag\w*|slept|rested|injur\w*|recover\w*|heal\w*|food|water|vegetables?|damage|willpower|attack\w*|encounter\w*|dead|death|strength|agility|wits|empathy|lost|broken|safe|morning|evening|night|day|\d+)\b/i.test(
           scene,
@@ -150,22 +156,41 @@ export async function narrateTransition(
       text = shared ? scene : fallback + "\n\n" + scene;
       status = "complete";
     }
-  } catch {
+  } catch (error) {
+    if (shared && error instanceof SharedGMFailure) {
+      text = fallback + "\n\nAI GM service error: " + error.message;
+      status = "provider_error";
+      modelCalls = error.diagnostics.attempted ? 1 : 0;
+    }
     /* The transaction is already committed. Never rerun it to repair prose. */
   }
   assertCurrentGMTurn();
   repo.db
     .prepare(
-      "UPDATE phase7_transition_narrations SET status=?,text=? WHERE completion_id=?",
+      "UPDATE phase7_transition_narrations SET status=?,text=?,model_calls=? WHERE completion_id=?",
     )
-    .run(status, text, row.id);
+    .run(status, text, modelCalls, row.id);
   if (testRun(repo, id)?.id !== run.id) return;
   repo.db.exec("BEGIN IMMEDIATE");
   try {
     const record = repo.get(id)!;
     const message = record.session.messages.find((m) => m.id === row.id),
       journal = record.session.journal.find((j) => j.id === row.id);
-    if (message) message.text = text;
+    if (message) {
+      message.text = text;
+      if (shared) {
+        message.author =
+          status === "provider_error"
+            ? "Quarter-Day Controller · AI GM service error"
+            : "AI Game Master";
+        message.provider =
+          status === "complete"
+            ? narrator
+              ? "mock"
+              : "openai"
+            : "application";
+      }
+    }
     if (journal) journal.text = text;
     repo.db
       .prepare(

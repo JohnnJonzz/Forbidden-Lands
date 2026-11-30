@@ -241,8 +241,15 @@ export async function orderedTurn<T>(
             "This GM lease expired; the late response was not accepted.",
           );
         db.prepare(
-          "UPDATE phase7_gm_turns SET status='complete',result_json=?,updated_at=? WHERE id=?",
-        ).run(JSON.stringify(result), new Date().toISOString(), c.operationId);
+          "UPDATE phase7_gm_turns SET status=?,result_json=?,updated_at=? WHERE id=?",
+        ).run(
+          (result as { providerError?: unknown })?.providerError
+            ? "provider_error"
+            : "complete",
+          JSON.stringify(result),
+          new Date().toISOString(),
+          c.operationId,
+        );
         return result;
       } catch (e) {
         const text = (e as Error).message;

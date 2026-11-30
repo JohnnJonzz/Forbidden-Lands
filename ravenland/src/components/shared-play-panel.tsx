@@ -71,6 +71,7 @@ export function SharedPlayPanel({
         throw Error(v.error);
       }
       pending.current = null;
+      if (v.providerError) setError(v.providerError.message);
       setSelected([]);
       await refresh();
       onChanged();
@@ -421,6 +422,40 @@ export function SharedPlayPanel({
         {view.completion?.blockers.map((b) => (
           <p key={b.key}>{b.description}</p>
         ))}
+        {view.isTableGM && state?.providerConfiguration && (
+          <section aria-label="AI GM provider diagnostics">
+            <h4>AI GM provider</h4>
+            <p>
+              Mode: {state.providerConfiguration.mode}. Model:{" "}
+              {state.providerConfiguration.model}. Server API key:{" "}
+              {state.providerConfiguration.configured
+                ? "present (validated only by a successful request)"
+                : "missing"}
+              .
+            </p>
+            <p>
+              Request diagnostics contain no API keys, source passages or player
+              message bodies.
+            </p>
+            {state.providerDiagnostics.map((row) => (
+              <p key={String(row.id)}>
+                Request {String(row.id)} ·{" "}
+                {String(row.diagnostics?.provider ?? "legacy")} ·{" "}
+                {String(row.diagnostics?.status ?? "legacy / unverified")} ·
+                model {String(row.diagnostics?.model ?? "unknown")} · context{" "}
+                {String(row.diagnostics?.contextBytes ?? "unknown")} bytes ·
+                fallback reason{" "}
+                {String(
+                  row.diagnostics
+                    ? (row.diagnostics.fallbackReason ?? "none")
+                    : "not recorded",
+                )}{" "}
+                · provider request{" "}
+                {String(row.diagnostics?.providerRequestId ?? "not available")}
+              </p>
+            ))}
+          </section>
+        )}
         <pre>{JSON.stringify(view.rolls?.packet, null, 2)}</pre>
       </details>
     </section>
