@@ -1,3 +1,4 @@
+import { gmEnabled } from "./gm-turns";
 import { sharedEnabled } from "./shared-store";
 import { resourceSpec, consumeResource } from "./shared-dice";
 import { RollError } from "./roll-errors";
@@ -1227,6 +1228,20 @@ export function executeRoll(
         }
       }
     }
+    if (gmEnabled(repo, c.campaignId))
+      for (const message of s.messages) {
+        if (record.session.messages.some((old) => old.id === message.id))
+          continue;
+        message.playerId = principal!.playerId;
+        message.characterId = c.actorId;
+        message.createdAt = now();
+        message.sceneContext = {
+          date: s.campaign.date,
+          quarter: s.campaign.quarter,
+          hex: s.campaign.hex,
+          activityId: currentActivity(repo, c.campaignId)?.id ?? null,
+        };
+      }
     if (!isDeepStrictEqual(s, record.session))
       persistDice(repo, c.campaignId, record.revision, record.session, s);
     db.prepare("INSERT INTO phase7_roll_commands VALUES (?,?,?,?)").run(

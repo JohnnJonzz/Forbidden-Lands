@@ -10,6 +10,7 @@ export function SharedPlayPanel({
   onChanged: () => void;
 }) {
   const [historyLimit, setHistoryLimit] = useState(40);
+  const [disconnected, setDisconnected] = useState(false);
   const [state, setState] = useState<ReturnType<typeof sharedView>>(null),
     [selected, setSelected] = useState<string[]>([]),
     [error, setError] = useState(""),
@@ -20,15 +21,22 @@ export function SharedPlayPanel({
     [recipient, setRecipient] = useState("");
   const pending = useRef<{ key: string; body: unknown } | null>(null);
   async function refresh() {
-    const r = await fetch(
-      "/api/gameplay/shared?" +
-        new URLSearchParams({
-          campaignId: view.campaignId,
-          actorId: view.actorId,
-        }),
-      { cache: "no-store" },
-    );
-    if (r.ok) setState(await r.json());
+    try {
+      const r = await fetch(
+        "/api/gameplay/shared?" +
+          new URLSearchParams({
+            campaignId: view.campaignId,
+            actorId: view.actorId,
+          }),
+        { cache: "no-store" },
+      );
+      if (r.ok) {
+        setState(await r.json());
+        setDisconnected(false);
+      } else setDisconnected(true);
+    } catch {
+      setDisconnected(true);
+    }
   }
   useEffect(() => {
     void refresh();
@@ -116,6 +124,29 @@ export function SharedPlayPanel({
   return (
     <section aria-label="Shared dice history">
       <h3>Shared dice history</h3>
+      {disconnected && (
+        <p role="status">
+          Connection interrupted. Reconnecting to the saved campaign…
+        </p>
+      )}
+      {view.gmFoundation &&
+        !!view.gmTurns?.some((t) =>
+          ["queued", "processing"].includes(String(t.status)),
+        ) && (
+          <p role="status">
+            The shared GM is responding. Saved messages and dice are queued in
+            order.
+          </p>
+        )}
+      {view.gmFoundation &&
+        ["failed", "interrupted"].includes(
+          String(view.gmTurns?.at(-1)?.status),
+        ) && (
+          <p role="status">
+            The last GM response was interrupted. Your saved messages and dice
+            remain available.
+          </p>
+        )}
       <p>
         Roll normally on your character sheets. Requested rolls collect
         together; you can also select saved results to send to the GM.

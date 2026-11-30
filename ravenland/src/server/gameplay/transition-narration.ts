@@ -1,3 +1,10 @@
+import {
+  gmEnabled,
+  gmLane,
+  orderedTurn,
+  assertCurrentGMTurn,
+} from "./gm-turns";
+import { tellGM, sharedView, gmContext } from "./shared-play";
 import { sharedEnabled } from "./shared-store";
 import OpenAI from "openai";
 import type { SqliteCampaignRepository } from "../sqlite";
@@ -9,6 +16,7 @@ export async function narrateTransition(
   repo: SqliteCampaignRepository,
   id: string,
   narrator?: TransitionNarrator,
+  file?: string,
 ) {
   if (!hasCompletion(repo)) return;
   const run = testRun(repo, id);
@@ -19,6 +27,46 @@ export async function narrateTransition(
     )
     .get(id, run.id);
   if (!row) return;
+  const packet = JSON.parse(String(row.packet_json));
+  const current = repo.get(id)!.session.campaign;
+  if (
+    gmEnabled(repo, id) &&
+    (packet.to.date !== current.date ||
+      packet.to.quarter !== current.quarter ||
+      packet.to.hex !== current.hex)
+  ) {
+    repo.db
+      .prepare(
+        "UPDATE phase7_transition_narrations SET status='fallback' WHERE completion_id=? AND status='pending'",
+      )
+      .run(row.id);
+    return;
+  }
+  if (gmEnabled(repo, id) && !gmLane.getStore()) {
+    const actor = repo.get(id)!.session.characters[0]?.id;
+    if (!actor) return;
+    await orderedTurn(
+      repo,
+      {
+        campaignId: id,
+        actorId: actor,
+        runId: run.id,
+        operationId: String(row.id),
+      },
+      {
+        playerId: String(row.actor_id),
+        grants: [{ campaignId: id, characterIds: [actor] }],
+      },
+      "transition",
+      { completionId: row.id },
+      async () => {
+        await narrateTransition(repo, id, narrator, file);
+        return { completionId: row.id };
+      },
+      file,
+    );
+    return;
+  }
   const config = serverAIConfig(),
     configured =
       !!narrator || (config.provider === "openai" && config.configured);
@@ -29,8 +77,7 @@ export async function narrateTransition(
     .run(configured ? "processing" : "fallback", configured ? 1 : 0, row.id);
   if (!claim.changes || !configured) return;
   const shared = sharedEnabled(repo, id);
-  const packet = JSON.parse(String(row.packet_json)),
-    fallback = String(row.text);
+  const fallback = String(row.text);
   const safePacket = {
     from: packet.from,
     to: packet.to,
@@ -50,32 +97,49 @@ export async function narrateTransition(
     encounterDisposition: packet.encounter.disposition,
     committed: true,
   };
+  const lane = gmLane.getStore();
+  const modelPacket =
+    gmEnabled(repo, id) && lane
+      ? {
+          ...gmContext(
+            repo,
+            id,
+            sharedView(repo, id, lane.actor, lane.principal)!,
+            "Continue the current scene",
+          ),
+          transition: safePacket,
+          input:
+            "Narrate the committed transition, preserving the current scene and recorded outcomes. Keep text under 1500 characters. Do not perform another transition or change mechanics.",
+        }
+      : safePacket;
   let text = fallback,
     status = "fallback";
   try {
     const scene = await (
       narrator ??
-      (async (data) => {
-        const r = await new OpenAI({
-          apiKey: process.env.OPENAI_API_KEY,
-          timeout: config.timeoutMs,
-          maxRetries: 0,
-        }).chat.completions.create({
-          model: config.model,
-          max_completion_tokens: 800,
-          messages: [
-            {
-              role: "system",
-              content: shared
-                ? "You are the active AI Game Master. Narrate this completed quarter and lead naturally into the recorded next quarter, using the committed outcomes and supplies summary. Offer a useful next choice. This packet is authoritative; do not invent rolls, costs, recovery, encounters, hidden facts or an additional time transition. Never choose Push, spend WP, share supplies, or reveal private information. Keep the response under 180 words. No tools or state changes occur through prose."
-                : "Narrate the atmosphere of the committed stationary quarter transition. The immutable engine summary is displayed separately. Provide at most 120 words of scenery only. Never invent actions, encounters, danger, safety, recovery, resources, injuries, successes, dice, quantities, elapsed time, campsite quality or hidden facts. A synthetic encounter waiver is not a completed encounter check. Use only the recorded weather and location. No tools and no mechanical instructions.",
-            },
-            { role: "user", content: JSON.stringify(data) },
-          ],
-        });
-        return r.choices[0]?.message.content ?? "";
-      })
-    )(safePacket);
+      (gmEnabled(repo, id)
+        ? async (data: unknown) => (await tellGM(data)).text
+        : async (data) => {
+            const r = await new OpenAI({
+              apiKey: process.env.OPENAI_API_KEY,
+              timeout: config.timeoutMs,
+              maxRetries: 0,
+            }).chat.completions.create({
+              model: config.model,
+              max_completion_tokens: 800,
+              messages: [
+                {
+                  role: "system",
+                  content: shared
+                    ? "You are the active AI Game Master. Narrate this completed quarter and lead naturally into the recorded next quarter, using the committed outcomes and supplies summary. Offer a useful next choice. This packet is authoritative; do not invent rolls, costs, recovery, encounters, hidden facts or an additional time transition. Never choose Push, spend WP, share supplies, or reveal private information. Keep the response under 180 words. No tools or state changes occur through prose."
+                    : "Narrate the atmosphere of the committed stationary quarter transition. The immutable engine summary is displayed separately. Provide at most 120 words of scenery only. Never invent actions, encounters, danger, safety, recovery, resources, injuries, successes, dice, quantities, elapsed time, campsite quality or hidden facts. A synthetic encounter waiver is not a completed encounter check. Use only the recorded weather and location. No tools and no mechanical instructions.",
+                },
+                { role: "user", content: JSON.stringify(data) },
+              ],
+            });
+            return r.choices[0]?.message.content ?? "";
+          })
+    )(modelPacket);
     if (
       scene.length <= 1600 &&
       (shared ||
@@ -89,6 +153,7 @@ export async function narrateTransition(
   } catch {
     /* The transaction is already committed. Never rerun it to repair prose. */
   }
+  assertCurrentGMTurn();
   repo.db
     .prepare(
       "UPDATE phase7_transition_narrations SET status=?,text=? WHERE completion_id=?",

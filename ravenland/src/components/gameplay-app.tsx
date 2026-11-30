@@ -107,7 +107,8 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
           old &&
           (old.campaignRevision !== v.campaignRevision ||
             old.activity?.id !== v.activity?.id ||
-            old.activity?.revision !== v.activity?.revision)
+            old.activity?.revision !== v.activity?.revision ||
+            JSON.stringify(old.gmTurns) !== JSON.stringify(v.gmTurns))
         ) {
           const p = await fetch(
             "/api/gameplay/presentation?" +
@@ -459,18 +460,24 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
               <>
                 <section className="phase7-quarter" aria-label="Saved activity">
                   <div>
-                    <span className="eyebrow">QUARTER-DAY ACTIVITIES</span>
+                    <span className="eyebrow">
+                      {view.gmFoundation
+                        ? "CURRENT SCENE"
+                        : "QUARTER-DAY ACTIVITIES"}
+                    </span>
                     <h2>
                       <span data-testid="current-quarter">
                         {view.clock.quarter}
                       </span>{" "}
                       · {view.clock.displayDate}
                     </h2>
-                    <p data-testid="activity-status">
-                      {view.activity?.status ?? "Awaiting declaration"}
-                    </p>
+                    {!view.gmFoundation && (
+                      <p data-testid="activity-status">
+                        {view.activity?.status ?? "Awaiting declaration"}
+                      </p>
+                    )}
                   </div>
-                  {view.activity && (
+                  {view.activity && !view.gmFoundation && (
                     <ul>
                       {view.activity.assignments.map((a) => (
                         <li key={a.characterId}>
@@ -481,18 +488,27 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                     </ul>
                   )}
                   <p>
-                    {view.sharedPlay
-                      ? "Tell the GM what you do. Roll normally; saved results update the campaign."
-                      : view.completion
-                        ? "The current quarter advances only after its verified procedures and decisions are resolved."
-                        : "Time has not advanced. Activity consequences remain unapplied."}
+                    {view.gmFoundation
+                      ? `${view.clock.location} · ${view.clock.hex} · ${view.clock.weather}`
+                      : view.sharedPlay
+                        ? "Tell the GM what you do. Roll normally; saved results update the campaign."
+                        : view.completion
+                          ? "The current quarter advances only after its verified procedures and decisions are resolved."
+                          : "Time has not advanced. Activity consequences remain unapplied."}
                   </p>
                 </section>
-                {view.sharedPlay ? (
-                  <SharedPlayPanel view={view} onChanged={() => void load()} />
-                ) : (
-                  <GameplayQuarter view={view} onChanged={() => void load()} />
-                )}
+                {!view.gmFoundation &&
+                  (view.sharedPlay ? (
+                    <SharedPlayPanel
+                      view={view}
+                      onChanged={() => void load()}
+                    />
+                  ) : (
+                    <GameplayQuarter
+                      view={view}
+                      onChanged={() => void load()}
+                    />
+                  ))}
                 <section
                   className="conversation phase7-conversation"
                   aria-label="Saved planning conversation"
@@ -512,8 +528,14 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                           does the party do?
                         </p>
                         <p>
-                          Declare one stationary activity per character.
-                          Example: {example}
+                          {view.gmFoundation ? (
+                            "Describe what your character does or ask the GM about the scene."
+                          ) : (
+                            <>
+                              Declare one stationary activity per character.
+                              Example: {example}
+                            </>
+                          )}
                         </p>
                       </div>
                     </article>
@@ -522,6 +544,17 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                     record.session.messages.map((m) => (
                       <article key={m.id} className="message">
                         <b>{m.author}:</b>
+                        {m.createdAt && (
+                          <time
+                            dateTime={m.createdAt}
+                            style={{ marginLeft: "0.5rem" }}
+                          >
+                            {new Date(m.createdAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </time>
+                        )}
                         <p>{m.text}</p>
                         {m.sceneImageId && (
                           <img
@@ -539,7 +572,9 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                     ))}
                   {view.events
                     .filter(
-                      (e) => !view.sharedPlay || e.kind !== "quarter_completed",
+                      (e) =>
+                        !view.gmFoundation &&
+                        (!view.sharedPlay || e.kind !== "quarter_completed"),
                     )
                     .map((e) => (
                       <article
@@ -560,6 +595,7 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                       </article>
                     ))}
                   {answer &&
+                    !record.session.messages.some((m) => m.text === answer) &&
                     !view.events.some(
                       (e) =>
                         e.text === answer || e.text.startsWith(answer + "\n"),
@@ -619,6 +655,9 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                       : phase7Capability}
                   </p>
                 </div>
+                {view.gmFoundation && (
+                  <SharedPlayPanel view={view} onChanged={() => void load()} />
+                )}
                 <details open={revising || undefined} id="phase7-planner">
                   <summary>
                     Optional activity planner

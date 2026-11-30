@@ -1,3 +1,4 @@
+import {gmEnabled,gmTurnView} from "./gm-turns";
 import { sharedEnabled } from "./shared-store";
 import { enrollActivity, quarterView, quarterForPrincipal } from "./completion";
 import { ensureStationaryRequests } from "./stationary-procedures";
@@ -105,6 +106,8 @@ export function gameplayView(
     stale = !!state && hash(state.clockRef) !== hash(clock);
   const queue = rollQueueForPrincipal(repo, id, principal);
   return {
+    gmFoundation: gmEnabled(repo,id),
+    gmTurns:gmTurnView(repo,id),
     sharedPlay: sharedEnabled(repo, id),
     completion: quarterForPrincipal(repo, id, principal),
     run: testRun(repo, id),
