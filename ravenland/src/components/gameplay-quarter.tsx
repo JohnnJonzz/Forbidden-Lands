@@ -99,8 +99,8 @@ export function GameplayQuarter({
           ))}
         </ul>
       )}
-      {q.blockers.map((b, i) => (
-        <div key={b.key + ":" + i}>
+      {q.blockers.map((b) => (
+        <div key={b.key}>
           <p>{b.description}</p>
           {view.isTableGM &&
             b.kind === "roll" &&

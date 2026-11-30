@@ -174,8 +174,11 @@ export function Phase7CharacterWindow({
       }),
       value = await result.json();
     if (!result.ok) {
-      pending.current.delete(operationId);
-      throw Error(value.error);
+      if (!value.retryable) pending.current.delete(operationId);
+      throw Object.assign(
+        Error([value.error, value.nextAction].filter(Boolean).join(" ")),
+        { code: value.code, retryable: value.retryable === true },
+      );
     }
     await storage.reload(false);
     await refresh();
@@ -257,6 +260,28 @@ export function Phase7CharacterWindow({
                 }
               : undefined
           }
+          onPhase7Command={async (command) => {
+            await storage.waitForSaves();
+            const response = await fetch("/api/gameplay/rolls", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                ...command,
+                campaignId,
+                activityId: view!.activity!.id,
+                actorId: characterId,
+                operationId: crypto.randomUUID(),
+                runId: view!.run!.id,
+              }),
+            });
+            const result = await response.json();
+            if (!response.ok)
+              throw Error(
+                [result.error, result.nextAction].filter(Boolean).join(" "),
+              );
+            await refresh();
+            await storage.reload(false);
+          }}
           onPhase7Link={async (rollId, requestId, revision, rollRevision) => {
             const response = await fetch("/api/gameplay/rolls", {
                 method: "POST",
@@ -275,7 +300,8 @@ export function Phase7CharacterWindow({
                 }),
               }),
               v = await response.json();
-            if (!response.ok) throw Error(v.error);
+            if (!response.ok)
+              throw Error([v.error, v.nextAction].filter(Boolean).join(" "));
             await refresh();
             await storage.reload(false);
           }}

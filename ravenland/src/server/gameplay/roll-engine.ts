@@ -1,3 +1,6 @@
+import { RollError } from "./roll-errors";
+import { coldEvidence } from "./cold-rules";
+import { followupSpec } from "./roll-modifiers";
 import { hasCompletion, isCompletionActivity } from "./completion-upgrade";
 import { finishStationary, procedurePool } from "./stationary-procedures";
 import { stationaryRules } from "./stationary-rules";
@@ -62,6 +65,17 @@ export function rollQueueView(repo: SqliteCampaignRepository, id: string) {
         s.characters.find((c) => c.id === r.characterId)?.sheet?.willpower ?? 0,
       ),
       correction: correctionPreview(repo, r),
+      linkCandidates:
+        r.procedure === "cold" && !r.savedRollId
+          ? cards
+              .filter(
+                (c) => c.characterId === r.characterId && !c.phase7?.requestId,
+              )
+              .map((c) => ({
+                rollId: c.id,
+                ...savedRollCompatibility(repo, r, c, s),
+              }))
+          : [],
     })),
     savedRolls: cards,
     packet: {
@@ -74,6 +88,7 @@ export function rollQueueView(repo: SqliteCampaignRepository, id: string) {
         procedure: r.procedure,
         expression: r.expression,
         modifiers: r.modifiers,
+        scopedModifiers: r.scopedModifiers,
         forageTarget: r.forageTarget,
         savedRollId: r.savedRollId,
         savedRollRevision: r.savedRollRevision,
@@ -278,6 +293,21 @@ function freshSpec(repo: SqliteCampaignRepository, r: RollRequest, s: Session) {
         "The sheet, modifiers or source evidence changed. Use Recheck before rolling.",
       );
   } else if (isCompletionActivity(repo, r.activityId)) {
+    if (r.dependencyId) {
+      const parent = requests(repo, r.campaignId).find(
+        (p) => p.id === r.dependencyId && p.activityId === r.activityId,
+      );
+      if (
+        !parent ||
+        !parent.savedRollId ||
+        parent.status !== "awaiting_followup_roll"
+      )
+        throw new RollError(
+          "parent_not_pending",
+          "The parent mishap is no longer pending.",
+          "Refresh the active activity; saved historical dice remain preserved.",
+        );
+    }
     stationaryRules(repo, r.campaignId);
     if (r.expression?.kind === "pool") {
       const sheet = sheetFor(s.characters.find((c) => c.id === r.characterId)!);
@@ -289,39 +319,44 @@ function freshSpec(repo: SqliteCampaignRepository, r: RollRequest, s: Session) {
         throw Error(
           "This character is Broken. Choose an able healer or resolve Broken recovery before rolling.",
         );
-      if (
-        !sameExpression(
-          r.expression,
-          procedurePool(s, r.characterId, r.procedure),
-        )
-      )
+      if (!sameExpression(r.expression, followupSpec(repo, r, s)))
         throw Error("The follow-up pool changed. Recheck sheet and sources.");
     }
   } else if (["forage-mishap", "forage-duration"].includes(r.procedure))
     sprainEvidence(repo, r.campaignId);
   else throw Error("This procedure needs mechanical review.");
 }
-function attach(
+function validateBinding(
   repo: SqliteCampaignRepository,
   r: RollRequest,
   card: PendingDice,
   s: Session,
 ) {
   if (r.savedRollId || r.status !== "awaiting_roll")
-    throw Error("This request already has a result or is not awaiting a roll.");
+    throw Error(
+      r.review ??
+        "This request already has a result or is not awaiting a roll.",
+    );
   if (
     !card.phase7 ||
     card.phase7.activityId !== r.activityId ||
     card.characterId !== r.characterId ||
-    card.createdAt < r.createdAt
+    card.createdAt < r.createdAt ||
+    (card.phase7?.runId &&
+      card.phase7.runId !== testRun(repo, r.campaignId)?.id)
   )
     throw Error(
       "Wrong activity, character or timing. Old dice cannot satisfy this request.",
     );
   if (card.phase7.requestId && card.phase7.requestId !== r.id)
     throw Error("This saved roll belongs to another procedure.");
-  if (card.status !== "Pending" || card.result.pushed)
-    throw Error("Only a fresh, unpushed Phase 7 roll may be linked.");
+  if (
+    card.status !== "Pending" ||
+    (card.result.pushed && (r.procedure !== "cold" || card.phase7.revision < 2))
+  )
+    throw Error(
+      "Only a pending Phase 7 roll with verifiable Push provenance may be linked to Cold.",
+    );
   if (
     repo.db
       .prepare("SELECT 1 FROM phase7_roll_bindings WHERE roll_id=?")
@@ -329,6 +364,18 @@ function attach(
   )
     throw Error(
       "This roll has already been used; corrections do not erase its history.",
+    );
+  if (
+    r.scopedModifiers.some(
+      (m) =>
+        m.authorizedAt > card.createdAt ||
+        !card.phase7?.modifierIds?.includes(m.id),
+    )
+  )
+    throw new RollError(
+      "modifier_timing",
+      "This adjustment was not authorized when the saved roll was made.",
+      "Preserve the old result as miscellaneous; a later ruling cannot validate an already known outcome.",
     );
   const e = r.expression;
   if (!e) throw Error("No verified expression.");
@@ -343,27 +390,79 @@ function attach(
   } else if (
     card.metadata.utility ||
     card.metadata.attribute !== e.attribute ||
-    card.result.skill !== e.skill ||
-    card.result.attribute.length !== e.base ||
-    card.result.skillDice.length !== Math.abs(e.skillDice) ||
-    card.result.negativeSkill !== e.skillDice < 0 ||
-    card.result.gear.length !== e.gear ||
+    card.original.skill !== e.skill ||
+    card.original.attribute.length !== e.base ||
+    card.original.skillDice.length !== Math.abs(e.skillDice) ||
+    card.original.negativeSkill !== e.skillDice < 0 ||
+    card.original.gear.length !== e.gear ||
     !isDeepStrictEqual(
-      card.result.artifacts.map((d) => d.sides),
+      card.original.artifacts.map((d) => d.sides),
       e.artifacts,
     )
   )
     throw Error("Wrong skill pool or modifiers for this procedure.");
-  freshSpec(repo, r, s);
+  if (card.result.pushed) {
+    if (!card.metadata.attribute || r.expression?.kind !== "pool")
+      throw Error("Pushed recovery needs an actual bound attribute.");
+    const restored = structuredClone(s),
+      ch = restored.characters.find((c) => c.id === r.characterId)!,
+      key = ("attr-" + card.metadata.attribute) as "attr-strength";
+    if (
+      Number(ch.sheet?.[key]) !==
+      Math.max(0, r.expression.base - card.result.attributeDamage)
+    )
+      throw Error(
+        "Current attribute does not match the already committed Push damage; historical pool cannot be safely reconstructed.",
+      );
+    ch.sheet![key] = String(r.expression.base);
+    freshSpec(repo, r, restored);
+  } else freshSpec(repo, r, s);
+}
+export function savedRollCompatibility(
+  repo: SqliteCampaignRepository,
+  r: RollRequest,
+  card: PendingDice,
+  s: Session,
+) {
+  try {
+    validateBinding(repo, r, card, s);
+    return {
+      compatible: true,
+      reason:
+        "The saved original pool, character, activity, run and timing match this request.",
+    };
+  } catch (e) {
+    return { compatible: false, reason: (e as Error).message };
+  }
+}
+function attach(
+  repo: SqliteCampaignRepository,
+  r: RollRequest,
+  card: PendingDice,
+  s: Session,
+) {
+  validateBinding(repo, r, card, s);
+  const e = r.expression!,
+    provenance = card.phase7!;
   repo.db
     .prepare("INSERT INTO phase7_roll_bindings VALUES (?,?,1)")
     .run(card.id, r.id);
   r.savedRollId = card.id;
-  r.savedRollRevision = card.phase7.revision;
+  r.savedRollRevision = provenance.revision;
   r.raw = rollSummary(card);
-  card.phase7.requestId = r.id;
-  card.phase7.procedure = r.procedure;
-  card.phase7.pushAllowed = r.expression?.kind === "pool" && r.pushEligible;
+  provenance.requestId = r.id;
+  provenance.procedure = r.procedure;
+  provenance.pushAllowed =
+    !card.result.pushed && r.expression?.kind === "pool" && r.pushEligible;
+  if (card.result.pushed)
+    r.interventions.push({
+      kind: "push",
+      name: "Previously committed Push — recovered link",
+      willpowerChange: card.result.willpower,
+      attributeDamage: card.result.attributeDamage,
+      source: r.sources[0] ?? null,
+      operationId: randomUUID(),
+    });
   if (e.kind === "pool" && card.result.successes === 0) {
     r.status = canPush(card)
       ? "awaiting_push_decision"
@@ -547,7 +646,13 @@ export function executeRoll(
   die = (n: number) => randomInt(1, n + 1),
 ) {
   const c = rollCommandSchema.parse(raw);
-  requireProfile(repo, profile);
+  const enrolledProfile = requireProfile(repo, profile);
+  if (enrolledProfile.campaignId !== c.campaignId)
+    throw new RollError(
+      "wrong_campaign",
+      "This command belongs to another campaign.",
+      "Open the enrolled Phase 7 campaign.",
+    );
   if (!hasRollQueue(repo))
     throw Error("Run the explicit phase7:upgrade command before using dice.");
   requireCharacterAccess(principal, c.campaignId, c.actorId);
@@ -643,14 +748,84 @@ export function executeRoll(
         putRequest(repo, r);
       }
     };
-    if (c.operation === "roll") {
+    if (c.operation === "modifier" || c.operation === "clear-modifiers") {
+      if (
+        !r ||
+        r.procedure !== "cold" ||
+        r.savedRollId ||
+        !["awaiting_roll", "awaiting_mechanical_review"].includes(r.status)
+      )
+        throw new RollError(
+          "modifier_timing",
+          "Modifiers can only be changed on an unrolled Cold request.",
+          "Preserve saved dice; select a pending Cold request.",
+        );
+      if (!tableGM(repo, c.campaignId, principal).isTableGM)
+        throw new RollError(
+          "not_authorized",
+          "Only the actual Table GM can authorize a scoped modifier.",
+          "Ask the Table GM to review the current Cold request.",
+        );
+      const evidence = coldEvidence(repo, c.campaignId);
+      if (c.operation === "clear-modifiers") r.scopedModifiers = [];
+      else {
+        if (c.kind === "situational" && c.dice !== "skill")
+          throw new RollError(
+            "modifier_classification",
+            "A situational modifier changes Skill Dice, never Base or Gear Dice.",
+            "Choose Skill Dice, or explicitly classify a different treatment as a scoped house ruling.",
+          );
+        if (
+          c.kind === "equipment" &&
+          (c.dice !== "gear" || c.value < 1 || !c.itemId)
+        )
+          throw new RollError(
+            "equipment_required",
+            "Cold protection requires an owned item and a positive Gear Dice rating adjudicated by the Table GM.",
+            "Select the actual blanket or protection; the printed Cold rule does not assign a fixed blanket bonus.",
+          );
+        if (r.scopedModifiers.length >= 10)
+          throw Error("Clear existing scoped modifiers before adding another.");
+        r.scopedModifiers.push({
+          id: randomUUID(),
+          kind: c.kind,
+          dice: c.dice,
+          value: c.value,
+          reason: c.reason,
+          itemId: c.itemId,
+          authorizedBy: principal!.playerId,
+          authorizedAt: now(),
+          source: evidence[c.kind === "equipment" ? 1 : 3],
+        });
+      }
+      r.expression = followupSpec(repo, r, s);
+      r.sources = evidence;
+      r.pushEligible = true;
+      r.review = null;
+      r.status = "awaiting_roll";
+      audit(
+        c.operation,
+        c.operation === "modifier"
+          ? c.reason
+          : "Cleared scoped modifiers before rolling.",
+      );
+    } else if (c.operation === "roll") {
       let spec = c.expression;
       if (r) {
         if (r.status !== "awaiting_roll" || !r.expression)
-          throw Error("Resolve the pending decision or review before rolling.");
+          throw new RollError(
+            "procedure_not_ready",
+            r.review ??
+              "Resolve the pending decision, or Recheck sheet and sources before rolling.",
+            "Record the named character value or restore its source, then Recheck sheet and sources.",
+          );
         freshSpec(repo, r, s);
         if (spec && !sameExpression(spec, r.expression))
-          throw Error("Wrong dice expression or pool.");
+          throw new RollError(
+            "pool_mismatch",
+            "The selected dice differ from the verified linked pool.",
+            "Stage the linked procedure again, or authorize the adjustment through Roll Modifiers before rolling.",
+          );
         spec = r.expression;
       } else {
         if (!spec) throw Error("Choose an unlinked dice expression or pool."); // Unlinked pools are explicitly miscellaneous; request linking separately verifies the actual sheet and modifiers.
@@ -664,6 +839,20 @@ export function executeRoll(
         die,
         c.rollId,
       );
+      made.card.phase7!.runId = testRun(repo, c.campaignId)?.id;
+      // Record which scoped approvals existed at generation time, even in miscellaneous mode.
+      made.card.phase7!.modifierIds = (
+        r
+          ? [r]
+          : requests(repo, c.campaignId).filter(
+              (q) =>
+                q.activityId === a.id &&
+                q.characterId === c.actorId &&
+                q.status === "awaiting_roll" &&
+                q.expression &&
+                sameExpression(q.expression, spec!),
+            )
+      ).flatMap((q) => q.scopedModifiers.map((m) => m.id));
       s = made.session;
       rollId = made.card.id;
       if (r) {
@@ -749,9 +938,30 @@ export function executeRoll(
         );
       else if (isCompletionActivity(repo, r.activityId)) {
         stationaryRules(repo, c.campaignId);
-        if (r.expression?.kind === "pool")
-          r.expression = procedurePool(s, r.characterId, r.procedure);
-        r.review = null;
+        // Rebuild known follow-ups even when the old request had a null expression.
+        if (
+          [
+            "cold",
+            "leeches-healing",
+            "lice-healing",
+            "clothes-repair",
+            "bare-sleep",
+          ].includes(r.procedure)
+        ) {
+          try {
+            r.expression = followupSpec(repo, r, s);
+            r.pushEligible = true;
+            r.review = null;
+            if (r.procedure === "cold") {
+              r.activity = "Cold Exposure";
+              r.sources = coldEvidence(repo, c.campaignId);
+            }
+          } catch (e) {
+            r.expression = null;
+            r.status = "awaiting_mechanical_review";
+            r.review = (e as Error).message;
+          }
+        } else r.review = null;
       } else if (["forage-mishap", "forage-duration"].includes(r.procedure)) {
         r.sources = sprainEvidence(repo, c.campaignId);
         r.expression = { kind: "dice", expression: "D6" };
@@ -760,8 +970,12 @@ export function executeRoll(
         throw Error(
           "This unsupported procedure needs its specific Table GM review.",
         );
-      r.status = "awaiting_roll";
-      audit("recheck");
+      r.status = r.expression ? "awaiting_roll" : "awaiting_mechanical_review";
+      audit(
+        "recheck",
+        r.review ??
+          "Verified follow-up metadata rebuilt without replacing dice.",
+      );
     } else if (c.operation === "target") {
       if (
         !r ||

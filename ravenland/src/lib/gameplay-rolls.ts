@@ -26,6 +26,19 @@ export const diceSpecSchema = z.union([
     .strict(),
 ]);
 export type DiceSpec = z.infer<typeof diceSpecSchema>;
+export const scopedModifierSchema = z
+  .object({
+    id: z.string().uuid(),
+    kind: z.enum(["equipment", "situational", "house-rule"]),
+    dice: z.enum(["base", "skill", "gear"]),
+    value: z.number().int().min(-10).max(10),
+    reason: z.string().trim().min(12).max(800),
+    itemId: z.string().uuid().nullable(),
+    authorizedBy: z.string(),
+    authorizedAt: z.string(),
+    source: sourceSchema,
+  })
+  .strict();
 export const rollRequestSchema = z
   .object({
     id,
@@ -39,8 +52,22 @@ export const rollRequestSchema = z
       "watch",
       "forage-mishap",
       "forage-duration",
-      "unsupported","camp-mishap","camp-target","lice-healing","cold","leeches-healing","clothes-repair","bare-sleep","daily-food","daily-water","recovery-strength","recovery-agility","recovery-wits","recovery-empathy",
+      "unsupported",
+      "camp-mishap",
+      "camp-target",
+      "lice-healing",
+      "cold",
+      "leeches-healing",
+      "clothes-repair",
+      "bare-sleep",
+      "daily-food",
+      "daily-water",
+      "recovery-strength",
+      "recovery-agility",
+      "recovery-wits",
+      "recovery-empathy",
     ]),
+    scopedModifiers: z.array(scopedModifierSchema).max(10).default([]),
     gmOnly: z.boolean().optional(),
     forageTarget: z.enum(["food", "water"]).nullable().default(null),
     generation: z.number().int().nonnegative(),
@@ -128,6 +155,19 @@ const command = {
   revision: z.number().int().positive().nullable(),
 };
 export const rollCommandSchema = z.discriminatedUnion("operation", [
+  z
+    .object({
+      ...command,
+      operation: z.literal("modifier"),
+      kind: z.enum(["equipment", "situational", "house-rule"]),
+      dice: z.enum(["base", "skill", "gear"]),
+      value: z.number().int().min(-10).max(10),
+      reason: z.string().trim().min(12).max(800),
+      itemId: z.string().uuid().nullable(),
+    })
+    .strict(),
+  z.object({ ...command, operation: z.literal("clear-modifiers") }).strict(),
+
   z
     .object({
       ...command,

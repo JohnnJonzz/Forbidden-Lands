@@ -61,6 +61,7 @@ export function ensureRollQueue(repo: SqliteCampaignRepository, id: string) {
       const now = new Date().toISOString(),
         r: RollRequest = {
           id: randomUUID(),
+          scopedModifiers:[],
           campaignId: id,
           activityId: a.id,
           characterId: assignment.characterId,

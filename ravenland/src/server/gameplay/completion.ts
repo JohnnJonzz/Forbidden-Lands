@@ -1504,6 +1504,7 @@ export function commitQuarter(
     rolls: all.map((q) => ({
       characterId: q.characterId,
       procedure: q.procedure,
+      scopedModifiers:q.scopedModifiers,
       raw: q.raw,
       final: q.final,
       interventions: q.interventions,

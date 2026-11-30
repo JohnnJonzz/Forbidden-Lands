@@ -1000,3 +1000,7 @@ Use the **existing** profile: stop the server, back it up with `npm run phase7:b
 Explicitly upgrade the **existing** isolated profile after backing it up. C adds source-backed stationary consequences, linked mishaps/injuries, one authorized Quarter-Day completion transaction and one consolidated narration. Existing B/B.2 rolls are preserved until reviewed adoption. The sheet's existing roller replaces the separate Universal Dice Tray for C profiles.
 
 See [Phase 7.0C procedures, evidence, limits, screenshots and Windows update commands](docs/phase7-0c-stationary-completion.md). Full encounters/combat scenes and travel remain later milestones; unresolved source-backed checkpoints cannot be silently skipped.
+
+### Phase 7.0C.1: repair pending Cold checks
+
+Update the same Phase 7 branch and keep the existing profile. The hotfix rebuilds null Cold/Endurance requests through an explicit Recheck, preserves saved dice and Push costs, and adds scoped Roll Modifiers and reviewed saved-Endurance linking to the existing sheet roller. No reset or new campaign is needed. See [root causes, source evidence, recovery steps and Windows commands](docs/phase7-0c1-cold-followups.md).

@@ -8,6 +8,7 @@ import { requests, putRequest, currentActivity } from "./roll-store";
 import { stationaryRules, campMishap, forageMishap } from "./stationary-rules";
 import { isCompletionActivity } from "./completion-upgrade";
 import { testRun } from "./test-runs";
+import { coldEvidence } from "./cold-rules";
 import { usableCamp, occupiedCamp } from "../../lib/campsites";
 export function queueProcedure(
   repo: SqliteCampaignRepository,
@@ -35,13 +36,14 @@ export function queueProcedure(
       campaignId,
       activityId,
       characterId,
-      activity: procedure,
+      activity: procedure === "cold" ? "Cold Exposure" : procedure,
       procedure,
       expression,
       sources,
       dependencyId,
       gmOnly,
       modifiers: [],
+      scopedModifiers: [],
       pushEligible: expression?.kind === "pool",
       artifactAllowed: false,
       talents: [],
@@ -99,10 +101,10 @@ export function procedurePool(
   if (base === null || trained === null || trained === undefined)
     throw Error(
       "Record actual " +
-        attribute +
-        " and " +
-        skill +
-        " before this procedure.",
+        (base === null
+          ? attribute + " (attr-" + attribute + ")"
+          : skill + " (skill-" + skill.toLowerCase() + ")") +
+        " on this character’s sheet, then Recheck sheet and sources.",
     );
   return {
     kind: "pool",
@@ -232,7 +234,7 @@ export function finishStationary(
       p,
       spec,
       p === "cold"
-        ? [evidence.cold]
+        ? coldEvidence(repo, r.campaignId)
         : p === "lice-healing"
           ? evidence.camp
           : [evidence.forage],

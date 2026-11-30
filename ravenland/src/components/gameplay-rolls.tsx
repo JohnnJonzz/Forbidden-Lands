@@ -14,7 +14,7 @@ export function GameplayRolls({
   initial,
   characterId,
   compact = false,
-  unified=false,
+  unified = false,
   onChanged,
 }: {
   campaignId: string;
@@ -99,7 +99,9 @@ export function GameplayRolls({
         result = await response.json();
       if (!response.ok) {
         retry.current = null;
-        throw Error(result.error);
+        throw Error(
+          [result.error, result.nextAction].filter(Boolean).join(" "),
+        );
       }
       setQueue(result.queue);
       retry.current = null;
@@ -147,7 +149,9 @@ export function GameplayRolls({
     <section className={styles.panel} aria-label="Pending Rolls">
       <h2>Pending Rolls</h2>
       <p>
-        {queue.packet.completionEnabled?'Verified consequences are saved once. Resolve the pending procedures and decisions, then complete the quarter.':'Quarter-Day completion is not enabled until 7.0C. Determined activity consequences remain unapplied.'}
+        {queue.packet.completionEnabled
+          ? "Verified consequences are saved once. Resolve the pending procedures and decisions, then complete the quarter."
+          : "Quarter-Day completion is not enabled until 7.0C. Determined activity consequences remain unapplied."}
       </p>
       {error && <p role="alert">{error}</p>}
       {compact && queue.requests.some((r) => r.status === "resolved") && (
@@ -189,7 +193,9 @@ export function GameplayRolls({
                   " Skill / " +
                   r.expression.gear +
                   " Gear"
-                : (r.expression?.expression ?? "Source review required")}{" "}
+                : (r.expression?.expression ??
+                  r.review ??
+                  "Recheck required — verified pool unavailable")}{" "}
               · <strong>{r.status.replaceAll("_", " ")}</strong>
             </p>
             {r.modifiers.map((m, i) => (
@@ -198,7 +204,16 @@ export function GameplayRolls({
                 {m.value}{" "}
               </small>
             ))}
-            {r.review && <p>{r.review}</p>}
+            {r.review && (
+              <p>
+                {r.review}{" "}
+                <a
+                  href={`/campaigns/${campaignId}/characters/${r.characterId}`}
+                >
+                  Open character sheet
+                </a>
+              </p>
+            )}
             {r.savedRollId && (
               <p data-testid={"result-" + r.procedure}>{faces(r)}</p>
             )}
@@ -222,7 +237,9 @@ export function GameplayRolls({
               )}
             {owned &&
               r.status === "awaiting_roll" &&
-              (!(unified&&characterId)) && (characterId ? (
+              r.expression &&
+              !(unified && characterId) &&
+              (characterId ? (
                 <button disabled={busy} onClick={() => void command(r, "roll")}>
                   Roll{" "}
                   {r.expression?.kind === "pool"
@@ -293,6 +310,9 @@ export function GameplayRolls({
                 {r.savedRollId ?? "none"} · revision{" "}
                 {r.savedRollRevision ?? "none"}
               </p>
+              {!!r.scopedModifiers?.length && (
+                <pre>{JSON.stringify(r.scopedModifiers, null, 2)}</pre>
+              )}
               <ul>
                 {r.sources.map((s, i) => (
                   <li key={i}>

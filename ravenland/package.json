@@ -126,7 +126,9 @@
     "test:gameplay-interface:security-browser": "node --import tsx tests/gameplay-interface-security-browser.cjs",
     "test:gameplay-completion": "tsx --test tests/stationary-completion.integration.ts",
     "test:gameplay-completion:browser": "node --import tsx tests/stationary-completion-browser.cjs",
-    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts"
+    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts",
+    "test:cold-followups": "tsx --test tests/cold-followups.integration.ts",
+    "test:cold-followups:browser": "node --import tsx tests/cold-followups-browser.cjs"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
