@@ -176,14 +176,13 @@ const { readProfile } = require("../src/server/gameplay/profile.ts"),
       ],
     ]);
     assert.ok(small.length < 10 * 1048576);
-    const denied = await upload(small, "denied.pdf", {
-      "x-ravenland-gm-token": "wrong-token",
-    });
-    assert.equal(denied.status, 403);
+    // The server-established local Table GM no longer needs an extra token.
+    // Hosted anonymous/ordinary-player denial is covered by the security browser suite.
+    assert.equal((await fetch(url + "/api/sourcebooks?campaignId=" + id,{headers:{"x-ravenland-gm-token":"wrong-token"}})).status,200);
     assert.equal(docs().length, 0);
     assert.equal(
       (await fetch(url + "/api/sourcebooks?campaignId=" + id)).status,
-      403,
+      200,
     );
     const good = await upload(small, "small.pdf");
     assert.equal(good.status, 200);

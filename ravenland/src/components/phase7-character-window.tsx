@@ -58,6 +58,7 @@ export function Phase7CharacterWindow({
           expression: DiceSpec;
           rollId: string;
           binding?: { requestId: string | null; revision: number | null };
+          resource?: "food" | "water" | "arrows" | "torches";
         },
     operationId: string,
   ) {
@@ -121,7 +122,7 @@ export function Phase7CharacterWindow({
           r.status === "awaiting_roll" &&
           JSON.stringify(r.expression) === JSON.stringify(expression),
       );
-      if (matches.length > 1)
+      if (matches.length > 1 && !v.sharedPlay)
         throw Error(
           "Several requests match. Select the intended request in Pending Rolls.",
         );
@@ -144,7 +145,8 @@ export function Phase7CharacterWindow({
         v.rolls.requests.find(
           (r) => r.savedRollId === input.rollId && r.status !== "superseded",
         ) ?? null;
-      if (!request)
+      rollId = input.rollId;
+      if (!request && !v.sharedPlay)
         throw Error(
           "Link this miscellaneous roll to its verified procedure before an authoritative Push.",
         );
@@ -161,7 +163,15 @@ export function Phase7CharacterWindow({
       requestId: request?.id ?? null,
       revision: request?.revision ?? null,
       operation,
-      ...(operation === "roll" ? { expression, rollId } : {}),
+      ...(operation === "roll"
+        ? {
+            expression,
+            rollId,
+            ...(input.type === "phase7" && input.resource
+              ? { resource: input.resource }
+              : {}),
+          }
+        : { rollId }),
     };
     pending.current.set(operationId, body);
     return send(body, operationId);
@@ -192,7 +202,12 @@ export function Phase7CharacterWindow({
     <main className={styles.shell}>
       <h1>{character?.name ?? "Character sheet"}</h1>
       <a href={`/campaigns/${campaignId}/play`}>Return to campaign</a>
-      {view?.completion ? (
+      {view?.sharedPlay ? (
+        <p>
+          Roll normally on this sheet. Saved dice join the shared campaign
+          history; related requested rolls go to the GM together.
+        </p>
+      ) : view?.completion ? (
         <p>
           Use the sheet’s Dice Roller for linked procedures and miscellaneous
           dice. Decisions remain in Pending Rolls; verified consequences are
@@ -220,7 +235,7 @@ export function Phase7CharacterWindow({
         />
       )}
       {error && <p role="alert">{error}</p>}
-      {view?.activity && view.rolls && (
+      {!view?.sharedPlay && view?.activity && view.rolls && (
         <GameplayRolls
           campaignId={campaignId}
           activity={view.activity}
@@ -249,6 +264,7 @@ export function Phase7CharacterWindow({
           phase7Roller={
             view?.completion && view.rolls
               ? {
+                  sharedPlay: view.sharedPlay,
                   requests: view.rolls.requests,
                   isTableGM: view.isTableGM,
                   preferredId:
@@ -310,8 +326,11 @@ export function Phase7CharacterWindow({
               ? (id) => setInjuryId(id)
               : undefined
           }
-          onPhase7Roll={(expression, rollId, operationId, binding) =>
-            onDice({ type: "phase7", expression, rollId, binding }, operationId)
+          onPhase7Roll={(expression, rollId, operationId, binding, resource) =>
+            onDice(
+              { type: "phase7", expression, rollId, binding, resource },
+              operationId,
+            )
           }
           legacyGameplay={false}
         />

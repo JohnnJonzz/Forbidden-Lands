@@ -173,12 +173,15 @@ export const rollCommandSchema = z.discriminatedUnion("operation", [
       ...command,
       operation: z.literal("roll"),
       rollId: id.optional(),
+      resource:z.enum(["food","water","arrows","torches"]).optional(),
+      label:z.string().max(100).optional(),
       expression: diceSpecSchema.optional(),
     })
     .strict(),
   z
     .object({
       ...command,
+      rollId:id.optional(),
       operation: z.enum([
         "push",
         "keep",

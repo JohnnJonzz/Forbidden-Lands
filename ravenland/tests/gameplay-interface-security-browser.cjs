@@ -199,6 +199,13 @@ const { createSyntheticProfile } = require("../scripts/phase7-setup.ts"),
       await unauth.getByText("Development Testing", { exact: true }).count(),
       0,
     );
+    const libraryDenied=await page.evaluate(async id=>({
+      get:(await fetch('/api/sourcebooks?campaignId='+id)).status,
+      rules:(await fetch('/api/compendium?campaignId='+id)).status,
+      post:(await fetch('/api/sourcebooks',{method:'POST',headers:{'Content-Type':'application/json','x-ravenland-gm-token':'wrong-token'},body:JSON.stringify({campaignId:id,type:'index',documentId:crypto.randomUUID()})})).status
+    }),p.campaignId);
+    assert.deepEqual(libraryDenied,{get:403,rules:403,post:403});
+    assert.equal(await unauth.evaluate(async id=>(await fetch('/api/sourcebooks?campaignId='+id)).status,p.campaignId),403);
     // Assign the actual authenticated identity: same token now genuinely is Table GM.
     repo.db
       .prepare("INSERT INTO table_gm_settings VALUES (?,?,?,?,?)")
@@ -222,6 +229,7 @@ const { createSyntheticProfile } = require("../scripts/phase7-setup.ts"),
       p.campaignId,
     );
     assert.equal(allowed, 200);
+    assert.equal(await page.evaluate(async id=>(await fetch('/api/sourcebooks?campaignId='+id)).status,p.campaignId),200);
     assert.deepEqual(repo.get(p.campaignId), before);
     console.log(
       "PASS hosted Chromium: authenticated ordinary player cannot see or execute Development Testing; no credentials denied; legacy mutation blocked; actual Table GM assignment enables reviewed preview; no campaign state changed.",

@@ -1,3 +1,5 @@
+import { sharedEnabled } from "./shared-store";
+import { resourceSpec, consumeResource } from "./shared-dice";
 import { RollError } from "./roll-errors";
 import { coldEvidence } from "./cold-rules";
 import { followupSpec } from "./roll-modifiers";
@@ -271,6 +273,13 @@ function makeCard(
   return { session: next, card };
 }
 function freshSpec(repo: SqliteCampaignRepository, r: RollRequest, s: Session) {
+  if (
+    sharedEnabled(repo, r.campaignId) &&
+    r.audit.some((a) => a.action === "shared-pool")
+  ) {
+    rollRules(repo, r.campaignId);
+    return;
+  }
   if (["camp", "forage", "watch"].includes(r.procedure)) {
     const fresh = derivePool(repo, r.campaignId, s, r.characterId, r.activity);
     if (fresh.expression?.kind === "pool" && r.expression?.kind === "pool") {
@@ -810,7 +819,10 @@ export function executeRoll(
           : "Cleared scoped modifiers before rolling.",
       );
     } else if (c.operation === "roll") {
-      let spec = c.expression;
+      let spec =
+        c.resource && sharedEnabled(repo, c.campaignId)
+          ? resourceSpec(repo, c.campaignId, s, c.actorId, c.resource)
+          : c.expression;
       if (r) {
         if (r.status !== "awaiting_roll" || !r.expression)
           throw new RollError(
@@ -829,6 +841,50 @@ export function executeRoll(
         spec = r.expression;
       } else {
         if (!spec) throw Error("Choose an unlinked dice expression or pool."); // Unlinked pools are explicitly miscellaneous; request linking separately verifies the actual sheet and modifiers.
+      }
+      if (sharedEnabled(repo, c.campaignId) && !r && !c.resource && spec) {
+        const candidates = requests(repo, c.campaignId).filter(
+          (q) =>
+            q.activityId === a.id &&
+            q.characterId === c.actorId &&
+            (!q.gmOnly || tableGM(repo, c.campaignId, principal).isTableGM) &&
+            ["awaiting_roll", "awaiting_mechanical_review"].includes(
+              q.status,
+            ) &&
+            !q.savedRollId &&
+            (spec!.kind === "pool"
+              ? (q.expression?.kind === "pool"
+                  ? q.expression.skill
+                  : (
+                      {
+                        camp: "Survival",
+                        forage: "Survival",
+                        watch: "Scouting",
+                        cold: "Endurance",
+                        "bare-sleep": "Survival",
+                        "leeches-healing": "Healing",
+                        "lice-healing": "Healing",
+                        "clothes-repair": "Crafting",
+                      } as Record<string, string>
+                    )[q.procedure]) === spec!.skill
+              : q.expression?.kind === "dice" &&
+                sameExpression(q.expression, spec!)),
+        );
+        if (candidates.length === 1) {
+          r = candidates[0];
+          r.status = "awaiting_roll";
+          r.review = null;
+          r.pushEligible = spec.kind === "pool";
+          r.expression = structuredClone(spec);
+          r.audit.push({
+            operationId: c.operationId,
+            actorId: principal!.playerId,
+            action: "shared-pool",
+            reason:
+              "Player-selected pool in shared play; not a claim of a printed equipment bonus.",
+            at: now(),
+          });
+        }
       }
       const made = makeCard(
         s,
@@ -853,11 +909,40 @@ export function executeRoll(
                 sameExpression(q.expression, spec!),
             )
       ).flatMap((q) => q.scopedModifiers.map((m) => m.id));
+      made.card.phase7!.clock = {
+        date: s.campaign.date,
+        quarter: s.campaign.quarter,
+      };
+      if (c.label || (sharedEnabled(repo, c.campaignId) && r))
+        made.card.phase7!.label = c.label ?? r!.activity;
+      if (sharedEnabled(repo, c.campaignId) && spec!.kind === "pool")
+        made.card.phase7!.pushAllowed = true;
       s = made.session;
+      if (c.resource && sharedEnabled(repo, c.campaignId))
+        consumeResource(repo, c.campaignId, s, made.card, c.resource);
       rollId = made.card.id;
       if (r) {
-        attach(repo, r, made.card, s);
-        audit("roll");
+        if (sharedEnabled(repo, c.campaignId)) {
+          const beforeAttach = structuredClone(s);
+          db.exec("SAVEPOINT shared_adapter");
+          try {
+            attach(repo, r, made.card, s);
+            audit("roll");
+            db.exec("RELEASE shared_adapter");
+          } catch {
+            db.exec("ROLLBACK TO shared_adapter");
+            db.exec("RELEASE shared_adapter");
+            s = beforeAttach;
+            const saved = s.dice!.find((d) => d.id === made.card.id)!;
+            saved.phase7!.requestId = null;
+            saved.phase7!.procedure = null;
+            saved.phase7!.pushAllowed = spec!.kind === "pool";
+            r = null;
+          }
+        } else {
+          attach(repo, r, made.card, s);
+          audit("roll");
+        }
       }
     } else if (c.operation === "link") {
       if (!r) throw Error("Select a pending request for this explicit link.");
@@ -1006,6 +1091,38 @@ export function executeRoll(
         " Mechanical application remains blocked; no unverified success or consequence assumed.";
       r.status = "awaiting_mechanical_review";
       audit("review", c.reason);
+    } else if (
+      sharedEnabled(repo, c.campaignId) &&
+      !r &&
+      ["push", "keep"].includes(c.operation)
+    ) {
+      const card = s.dice?.find(
+        (d) =>
+          d.id === (raw as { rollId?: string }).rollId &&
+          d.characterId === c.actorId &&
+          d.phase7?.activityId === a.id,
+      );
+      if (!card) throw Error("Select an actual saved shared roll.");
+      rollId = card.id;
+      if (c.operation === "push") {
+        s = applyDiceCommand(
+          s,
+          {
+            type: "push",
+            campaignId: c.campaignId,
+            actionId: c.operationId,
+            rollId: card.id,
+          },
+          geo,
+          now(),
+          die,
+        );
+        const pushed = s.dice!.find((d) => d.id === card.id)!;
+        pushed.phase7!.revision++;
+        pushed.phase7!.pushAllowed = false;
+      } else {
+        card.phase7!.pushAllowed = false;
+      }
     } else {
       if (!r || !r.savedRollId) throw Error("No saved roll for this decision.");
       const card = s.dice?.find((d) => d.id === r!.savedRollId);
@@ -1118,7 +1235,16 @@ export function executeRoll(
       fp,
       JSON.stringify({ rollId }),
     );
-    applyVerifiedStationaryEffects(repo, c.campaignId);
+    if (sharedEnabled(repo, c.campaignId)) {
+      db.exec("SAVEPOINT shared_effects");
+      try {
+        applyVerifiedStationaryEffects(repo, c.campaignId);
+        db.exec("RELEASE shared_effects");
+      } catch {
+        db.exec("ROLLBACK TO shared_effects");
+        db.exec("RELEASE shared_effects");
+      }
+    } else applyVerifiedStationaryEffects(repo, c.campaignId);
     const completion = attemptAutomatic(repo, c.campaignId);
     db.exec("COMMIT");
     return {

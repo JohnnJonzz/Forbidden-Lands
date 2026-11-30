@@ -158,7 +158,7 @@ export function resetPreview(
           "001_foundation",
           "002_roll_queue",
           "003_test_runs",
-          "004_stationary_completion",
+          "004_stationary_completion", "005_shared_play",
         ].includes(String(v.version)),
     )
   )

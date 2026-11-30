@@ -1,3 +1,4 @@
+import { sharedEnabled } from "./shared-store";
 import OpenAI from "openai";
 import type { SqliteCampaignRepository } from "../sqlite";
 import { serverAIConfig } from "../ai/config";
@@ -27,6 +28,7 @@ export async function narrateTransition(
     )
     .run(configured ? "processing" : "fallback", configured ? 1 : 0, row.id);
   if (!claim.changes || !configured) return;
+  const shared = sharedEnabled(repo, id);
   const packet = JSON.parse(String(row.packet_json)),
     fallback = String(row.text);
   const safePacket = {
@@ -40,7 +42,7 @@ export async function narrateTransition(
         !["camp-mishap", "camp-target", "forage-mishap"].includes(r.procedure),
     ),
     campsite: packet.campsite,
-    injuries: packet.injuries,
+    injuries: shared ? [] : packet.injuries,
     pendingNarrativeCheckpoints: [],
     consequences: packet.effects.filter(
       (x: { kind: string }) => x.kind !== "poisonous-vegetables",
@@ -64,8 +66,9 @@ export async function narrateTransition(
           messages: [
             {
               role: "system",
-              content:
-                "Narrate the atmosphere of the committed stationary quarter transition. The immutable engine summary is displayed separately. Provide at most 120 words of scenery only. Never invent actions, encounters, danger, safety, recovery, resources, injuries, successes, dice, quantities, elapsed time, campsite quality or hidden facts. A synthetic encounter waiver is not a completed encounter check. Use only the recorded weather and location. No tools and no mechanical instructions.",
+              content: shared
+                ? "You are the active AI Game Master. Narrate this completed quarter and lead naturally into the recorded next quarter, using the committed outcomes and supplies summary. Offer a useful next choice. This packet is authoritative; do not invent rolls, costs, recovery, encounters, hidden facts or an additional time transition. Never choose Push, spend WP, share supplies, or reveal private information. Keep the response under 180 words. No tools or state changes occur through prose."
+                : "Narrate the atmosphere of the committed stationary quarter transition. The immutable engine summary is displayed separately. Provide at most 120 words of scenery only. Never invent actions, encounters, danger, safety, recovery, resources, injuries, successes, dice, quantities, elapsed time, campsite quality or hidden facts. A synthetic encounter waiver is not a completed encounter check. Use only the recorded weather and location. No tools and no mechanical instructions.",
             },
             { role: "user", content: JSON.stringify(data) },
           ],
@@ -75,11 +78,12 @@ export async function narrateTransition(
     )(safePacket);
     if (
       scene.length <= 1600 &&
-      !/\b(snake|wolf|bear|animal|creature|enemy|ambush|stranger|traveler|rider|merchant|monster|undead|demon|threat|appears?|approaches?|camp|forag\w*|slept|rested|injur\w*|recover\w*|heal\w*|food|water|vegetables?|damage|willpower|attack\w*|encounter\w*|dead|death|strength|agility|wits|empathy|lost|broken|safe|morning|evening|night|day|\d+)\b/i.test(
-        scene,
-      )
+      (shared ||
+        !/\b(snake|wolf|bear|animal|creature|enemy|ambush|stranger|traveler|rider|merchant|monster|undead|demon|threat|appears?|approaches?|camp|forag\w*|slept|rested|injur\w*|recover\w*|heal\w*|food|water|vegetables?|damage|willpower|attack\w*|encounter\w*|dead|death|strength|agility|wits|empathy|lost|broken|safe|morning|evening|night|day|\d+)\b/i.test(
+          scene,
+        ))
     ) {
-      text = fallback + "\n\n" + scene;
+      text = shared ? scene : fallback + "\n\n" + scene;
       status = "complete";
     }
   } catch {

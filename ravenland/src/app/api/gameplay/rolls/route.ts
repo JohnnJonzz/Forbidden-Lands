@@ -1,3 +1,4 @@
+import {autoCollectShared} from "@/server/gameplay/shared-play";
 import { rollFailure } from "@/server/gameplay/roll-errors";
 import { narrateTransition } from "@/server/gameplay/transition-narration";
 import { NextResponse } from "next/server";
@@ -48,6 +49,7 @@ export async function POST(request: Request) {
       gameplayPrincipal(request, c.campaignId, c.actorId),
     );
     committed = true;
+    if(!result.completion?.completed)await autoCollectShared(getGameplayRepository(),c.campaignId,gameplayPrincipal(request,c.campaignId,c.actorId));
     await narrateTransition(getGameplayRepository(), c.campaignId);
     return NextResponse.json({
       ...result,

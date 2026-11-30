@@ -1,3 +1,5 @@
+import {sharedEnabled} from "./shared-store";
+import {sharedConverse} from "./shared-play";
 import {executeQuarter,quarterView} from './completion';
 import {narrateTransition} from './transition-narration';
 import {hasCompletion} from './completion-upgrade';
@@ -115,6 +117,7 @@ export async function converse(
   const capability=hasCompletion(repo)?'Time advances only through authorized stationary completion after the required procedures and decisions.':phase7Capability;
   const c = gameplayCommandSchema.parse(raw);
   if (c.type !== "declare") throw Error("Conversation requires a declaration.");
+  if(sharedEnabled(repo,c.campaignId))return sharedConverse(repo,c,p,file,narrator as any);
   const view = gameplayView(repo, c.campaignId, c.actorId, p, file);
   assertRun(repo, c.campaignId, c.runId);
   if (!view.run) return executeGameplay(repo, c, p, file);

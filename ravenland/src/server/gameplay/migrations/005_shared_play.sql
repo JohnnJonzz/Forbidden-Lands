@@ -1,0 +1,5 @@
+CREATE TABLE phase7_shared_mode(campaign_id TEXT PRIMARY KEY,baseline_rolls TEXT NOT NULL,backup_path TEXT NOT NULL,adopted_at TEXT NOT NULL);
+CREATE TABLE phase7_shared_consumption(campaign_id TEXT NOT NULL,run_id TEXT NOT NULL,date TEXT NOT NULL,character_id TEXT NOT NULL,resource TEXT NOT NULL,receipt_id TEXT NOT NULL,details TEXT NOT NULL,PRIMARY KEY(campaign_id,run_id,date,character_id,resource));
+CREATE TABLE phase7_shared_batches(id TEXT PRIMARY KEY,campaign_id TEXT NOT NULL,run_id TEXT NOT NULL,activity_id TEXT,kind TEXT NOT NULL,status TEXT NOT NULL,roll_ids TEXT NOT NULL,packet_json TEXT NOT NULL,text TEXT NOT NULL,model_calls INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE phase7_shared_submissions(campaign_id TEXT NOT NULL,run_id TEXT NOT NULL,roll_id TEXT NOT NULL,batch_id TEXT NOT NULL,PRIMARY KEY(campaign_id,run_id,roll_id));
+CREATE TABLE phase7_shared_commands(campaign_id TEXT NOT NULL,operation_id TEXT NOT NULL,fingerprint TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(campaign_id,operation_id));

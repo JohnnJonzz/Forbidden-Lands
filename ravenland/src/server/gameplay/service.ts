@@ -1,3 +1,4 @@
+import { sharedEnabled } from "./shared-store";
 import { enrollActivity, quarterView, quarterForPrincipal } from "./completion";
 import { ensureStationaryRequests } from "./stationary-procedures";
 import { hasCompletion } from "./completion-upgrade";
@@ -26,10 +27,12 @@ import { requireProfile } from "./profile";
 import { interpretStationaryPlan } from "./intent";
 const hash = (v: unknown) =>
   createHash("sha256").update(JSON.stringify(v)).digest("hex");
-const capability = (repo: SqliteCampaignRepository) =>
-  hasCompletion(repo)
-    ? "Stationary completion is available after the required procedures, consequences and Table GM decisions are resolved."
-    : phase7Capability;
+const capability = (repo: SqliteCampaignRepository, id: string) =>
+  sharedEnabled(repo, id)
+    ? "Roll normally on your sheets; the Game Master collects the saved outcomes together."
+    : hasCompletion(repo)
+      ? "Stationary completion is available after the required procedures, consequences and Table GM decisions are resolved."
+      : phase7Capability;
 export function readActivity(repo: SqliteCampaignRepository, id: string) {
   const row = repo.db
     .prepare(
@@ -102,20 +105,24 @@ export function gameplayView(
     stale = !!state && hash(state.clockRef) !== hash(clock);
   const queue = rollQueueForPrincipal(repo, id, principal);
   return {
+    sharedPlay: sharedEnabled(repo, id),
     completion: quarterForPrincipal(repo, id, principal),
     run: testRun(repo, id),
     campaignName: s.campaign.name,
+    consumptionCheckpoint: s.activityState?.settings.checkpoint ?? "Night",
     objective: s.campaign.objective,
     provisions: (s.activityState?.provisions ?? []).map((p) =>
       tableGM(repo, id, principal).isTableGM ? p : { ...p, hazard: null },
     ),
-    milestone: hasCompletion(repo)
-      ? "7.0C"
-      : testRun(repo, id)
-        ? "7.0B.2"
-        : hasRollQueue(repo)
-          ? "7.0B"
-          : "7.0A",
+    milestone: sharedEnabled(repo, id)
+      ? "7.0C.2"
+      : hasCompletion(repo)
+        ? "7.0C"
+        : testRun(repo, id)
+          ? "7.0B.2"
+          : hasRollQueue(repo)
+            ? "7.0B"
+            : "7.0A",
     rolls: queue,
     campaignId: id,
     campaignRevision: r.revision,
@@ -147,7 +154,7 @@ export function gameplayView(
             ...queue.packet.outstanding.map(
               (r) => r.review ?? r.status.replaceAll("_", " "),
             ),
-            capability(repo),
+            capability(repo, r.id),
           ]
         : (state?.obligations.map((o) => o.question) ?? [
             "Declare the party’s stationary activities or open the optional planner.",
@@ -346,7 +353,7 @@ export function executeGameplay(
       const answer: GameplayAnswer = {
         status: "planned",
         activityId: current.id,
-        text: "This is the same saved activity plan. " + capability(repo),
+        text: "This is the same saved activity plan. " + capability(repo, r.id),
       };
       ensureRollQueue(repo, r.id);
       saveReceipt(answer);
@@ -381,7 +388,7 @@ export function executeGameplay(
           {
             id: randomUUID(),
             kind: question ? "plan_choice" : "milestone_capability",
-            question: question ?? capability(repo),
+            question: question ?? capability(repo, r.id),
             characterIds: missing.map((c) => c.id),
             status: "pending",
           },
@@ -425,7 +432,7 @@ export function executeGameplay(
             )
             .join("; ") +
           ". " +
-          capability(repo),
+          capability(repo, r.id),
     };
     db.prepare("INSERT INTO phase7_events VALUES (?,?,?,?,?,?,?)").run(
       c.operationId,
@@ -445,7 +452,7 @@ export function executeGameplay(
     );
     enrollActivity(repo, r.id, principal!.playerId);
     ensureRollQueue(repo, r.id);
-    ensureStationaryRequests(repo, r.id);
+    if (!sharedEnabled(repo, r.id)) ensureStationaryRequests(repo, r.id);
     saveReceipt(answer);
     db.exec("COMMIT");
     return {

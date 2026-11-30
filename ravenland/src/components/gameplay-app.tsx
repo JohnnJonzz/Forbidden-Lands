@@ -1,4 +1,6 @@
 "use client";
+import { ImageLibraryPanel } from "./image-library-panel";
+import { SharedPlayPanel } from "./shared-play-panel";
 import { GameplayQuarter } from "./gameplay-quarter";
 import { GameplayRolls } from "./gameplay-rolls";
 import { SourcebookLibraryPanel } from "./sourcebook-library";
@@ -32,6 +34,7 @@ const tools = [
   { name: "Journal", icon: BookOpen },
   { name: "Characters", icon: Users },
   { name: "Rules Library", icon: BookOpen },
+  { name: "Image Library", icon: BookOpen },
   { name: "Campaign Settings", icon: Settings },
 ];
 const example =
@@ -330,13 +333,17 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                     <p>{e.text}</p>
                   </article>
                 ))}
-                {view.events.map((e) => (
-                  <article key={e.id}>
-                    <b>{e.kind.replaceAll("_", " ")}</b>
-                    <p>{e.input}</p>
-                    <p>{e.text}</p>
-                  </article>
-                ))}
+                {view.events
+                  .filter(
+                    (e) => !view.sharedPlay || e.kind !== "quarter_completed",
+                  )
+                  .map((e) => (
+                    <article key={e.id}>
+                      <b>{e.kind.replaceAll("_", " ")}</b>
+                      <p>{e.input}</p>
+                      <p>{e.text}</p>
+                    </article>
+                  ))}
               </section>
             ) : panel === "Characters" ? (
               <section>
@@ -354,11 +361,51 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                   </article>
                 ))}
               </section>
+            ) : panel === "Image Library" ? (
+              <section>
+                <h2>Image Library</h2>
+                <p>
+                  Assets belong to this isolated profile. To adopt older
+                  artwork, upload the original files here with their category;
+                  existing portraits and map associations remain unchanged.
+                  Cross-profile database copying is not required.
+                </p>
+                <ImageLibraryPanel
+                  campaignId={campaignId}
+                  onScene={
+                    view.sharedPlay && view.isTableGM
+                      ? async (image) => {
+                          const r = await fetch("/api/gameplay/shared", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              campaignId,
+                              actorId: view.actorId,
+                              runId: view.run!.id,
+                              operationId: crypto.randomUUID(),
+                              operation: "scene",
+                              imageId: image.id,
+                              reason:
+                                "Show the selected campaign artwork: " +
+                                image.name,
+                            }),
+                          });
+                          const result = await r.json();
+                          if (!r.ok) throw Error(result.error);
+                          await load();
+                        }
+                      : undefined
+                  }
+                />
+              </section>
             ) : panel === "Rules Library" ? (
               <section>
                 <h2>Rules Library</h2>
                 {view.isTableGM ? (
-                  <SourcebookLibraryPanel campaignId={campaignId} />
+                  <SourcebookLibraryPanel
+                    campaignId={campaignId}
+                    localGM={view.sharedPlay && view.isTableGM}
+                  />
                 ) : (
                   <p>Private source administration requires Table GM access.</p>
                 )}
@@ -397,6 +444,8 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                   <dd>{view.clock.terrain}</dd>
                   <dt>Weather</dt>
                   <dd>{view.clock.weather}</dd>
+                  <dt>Daily supplies checkpoint</dt>
+                  <dd>{view.consumptionCheckpoint}</dd>
                   <dt>Campsite</dt>
                   <dd>{view.clock.campsite ?? "None established"}</dd>
                 </dl>
@@ -432,12 +481,18 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                     </ul>
                   )}
                   <p>
-                    {view.completion
-                      ? "The current quarter advances only after its verified procedures and decisions are resolved."
-                      : "Time has not advanced. Activity consequences remain unapplied."}
+                    {view.sharedPlay
+                      ? "Tell the GM what you do. Roll normally; saved results update the campaign."
+                      : view.completion
+                        ? "The current quarter advances only after its verified procedures and decisions are resolved."
+                        : "Time has not advanced. Activity consequences remain unapplied."}
                   </p>
                 </section>
-                <GameplayQuarter view={view} onChanged={() => void load()} />
+                {view.sharedPlay ? (
+                  <SharedPlayPanel view={view} onChanged={() => void load()} />
+                ) : (
+                  <GameplayQuarter view={view} onChanged={() => void load()} />
+                )}
                 <section
                   className="conversation phase7-conversation"
                   aria-label="Saved planning conversation"
@@ -463,31 +518,54 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                       </div>
                     </article>
                   )}
-                  {view.events.map((e) => (
-                    <article
-                      className="message"
-                      key={e.id}
-                      id={"phase7-event-" + e.id}
-                    >
-                      <div className="message-text">
-                        {e.input && (
-                          <p>
-                            <b>Party:</b> {e.input}
-                          </p>
+                  {view.sharedPlay &&
+                    record.session.messages.map((m) => (
+                      <article key={m.id} className="message">
+                        <b>{m.author}:</b>
+                        <p>{m.text}</p>
+                        {m.sceneImageId && (
+                          <img
+                            style={{ maxWidth: "100%" }}
+                            src={
+                              "/api/images/" +
+                              m.sceneImageId +
+                              "?campaignId=" +
+                              campaignId
+                            }
+                            alt={m.text}
+                          />
                         )}
-                        <p>
-                          <b>Game Master:</b> {e.text}
-                        </p>
-                      </div>
-                    </article>
-                  ))}
+                      </article>
+                    ))}
+                  {view.events
+                    .filter(
+                      (e) => !view.sharedPlay || e.kind !== "quarter_completed",
+                    )
+                    .map((e) => (
+                      <article
+                        className="message"
+                        key={e.id}
+                        id={"phase7-event-" + e.id}
+                      >
+                        <div className="message-text">
+                          {e.input && (
+                            <p>
+                              <b>Party:</b> {e.input}
+                            </p>
+                          )}
+                          <p>
+                            <b>Game Master:</b> {e.text}
+                          </p>
+                        </div>
+                      </article>
+                    ))}
                   {answer &&
                     !view.events.some(
                       (e) =>
                         e.text === answer || e.text.startsWith(answer + "\n"),
                     ) && <p role="status">{answer}</p>}
                 </section>
-                {view.activity && view.rolls && (
+                {!view.sharedPlay && view.activity && view.rolls && (
                   <GameplayRolls
                     unified={!!view.completion}
                     compact

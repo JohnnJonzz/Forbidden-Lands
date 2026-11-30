@@ -1,3 +1,10 @@
+import {
+  sharedEnabled,
+  sharedBaseline,
+  sharedNeeds,
+  needsCheckpoint,
+  sharedNeedsDue,
+} from "./shared-store";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SqliteCampaignRepository } from "../sqlite";
@@ -205,6 +212,12 @@ export function applyVerifiedStationaryEffects(
   const apply = (key: string, payload: unknown, fn: () => void) =>
     effect(repo, id, a.id, key, payload, fn);
   for (const r of all) {
+    if (
+      sharedEnabled(repo, id) &&
+      r.savedRollId &&
+      sharedBaseline(repo, id).includes(r.savedRollId)
+    )
+      continue;
     if (!r.savedRollId || !r.final) continue;
     const v = value(s, r),
       ok = (r.final.successes ?? 0) > 0;
@@ -623,6 +636,45 @@ export function quarterView(repo: SqliteCampaignRepository, id: string) {
           );
       }
     }
+  if (sharedEnabled(repo, id) && a) {
+    const accepted = decision(repo, a.id, "shared-adjudication");
+    const meaningful = blockers.filter((b) => {
+      if (
+        b.kind === "encounter-disposition" ||
+        b.kind === "daily-needs" ||
+        b.kind === "adopt"
+      )
+        return false;
+      const request = all.find((q) => q.id === b.key);
+      if (
+        request?.status === "awaiting_push_decision" ||
+        request?.status === "awaiting_talent_decision"
+      )
+        return true;
+      return !accepted;
+    });
+    blockers.splice(0, blockers.length, ...meaningful);
+    if (
+      a.assignments.some((x) => x.activity === "Sleep") &&
+      !occupiedCamp(s) &&
+      !accepted
+    )
+      add(
+        "sleep-shelter",
+        "Where will the party sleep? Establish actual shelter or accept a Table GM sleep adjudication.",
+        "narrative",
+      );
+    if (sharedNeedsDue(s))
+      for (const need of sharedNeeds(repo, id, run.id))
+        add(
+          "need:" + need.characterId + ":" + need.resource,
+          need.name +
+            " needs " +
+            need.resource +
+            ". Roll the resource die on the sheet, share an actual provision, or explicitly record an unmet need.",
+          "shared-need",
+        );
+  }
   const last = repo.db
     .prepare(
       "SELECT * FROM phase7_completions WHERE campaign_id=? AND run_id=? ORDER BY rowid DESC LIMIT 1",
@@ -1178,10 +1230,20 @@ export function commitQuarter(
     r = repo.get(id)!,
     s = structuredClone(r.session),
     all = requests(repo, id).filter(
-      (q) => q.activityId === a.id && q.status !== "superseded",
+      (q) =>
+        q.activityId === a.id &&
+        q.status !== "superseded" &&
+        (!sharedEnabled(repo, id) || !q.procedure.startsWith("daily-")),
     );
-  const encounter = decision(repo, a.id, "encounter");
-  if (encounter.disposition === "pending-encounter")
+  const encounter =
+    decision(repo, a.id, "encounter") ??
+    (sharedEnabled(repo, id)
+      ? { disposition: "no encounter declared; no random check claimed" }
+      : null);
+  if (
+    encounter.disposition === "pending-encounter" &&
+    !(sharedEnabled(repo, id) && decision(repo, a.id, "shared-adjudication"))
+  )
     throw Error("An actual encounter is pending. The quarter cannot complete.");
   const initialContext = JSON.parse(
     String(
@@ -1194,7 +1256,13 @@ export function commitQuarter(
   );
   const receiptId = randomUUID(),
     run = testRun(repo, id)!;
-  const recovery = stationaryRules(repo, id).recovery;
+  let recovery;
+  try {
+    recovery = stationaryRules(repo, id).recovery;
+  } catch (e) {
+    if (!sharedEnabled(repo, id)) throw e;
+    recovery = null;
+  }
   for (const q of all.filter(
     (q) => q.procedure === "daily-food" || q.procedure === "daily-water",
   )) {
@@ -1317,6 +1385,7 @@ export function commitQuarter(
   for (const assignment of a.assignments.filter((x) =>
     ["Rest", "Sleep"].includes(x.activity),
   )) {
+    if (!recovery) continue;
     const ch = s.characters.find((c) => c.id === assignment.characterId)!,
       sheet = sheetFor(ch),
       wasSleepy = !!sheet["cond-sleepy"],
@@ -1492,6 +1561,16 @@ export function commitQuarter(
     .prepare("SELECT payload_json FROM phase7_effects WHERE activity_id=?")
     .all(a.id)
     .map((x) => JSON.parse(String(x.payload_json)));
+  if (sharedEnabled(repo, id))
+    effects.push({
+      kind: "shared-supplies",
+      results: repo.db
+        .prepare(
+          "SELECT character_id,resource,receipt_id,details FROM phase7_shared_consumption WHERE campaign_id=? AND run_id=? AND date=?",
+        )
+        .all(id, run.id, from.date)
+        .map((x) => ({ ...x, details: JSON.parse(String(x.details)) })),
+    });
   const packet = {
     id: receiptId,
     activityId: a.id,
@@ -1504,7 +1583,7 @@ export function commitQuarter(
     rolls: all.map((q) => ({
       characterId: q.characterId,
       procedure: q.procedure,
-      scopedModifiers:q.scopedModifiers,
+      scopedModifiers: q.scopedModifiers,
       raw: q.raw,
       final: q.final,
       interventions: q.interventions,
@@ -1543,6 +1622,14 @@ export function commitQuarter(
                 "Keep Watch": "watch",
               } as Record<string, string>
             )[assignment.activity],
+      );
+    if (sharedEnabled(repo, id) && decision(repo, a.id, "shared-adjudication"))
+      return (
+        name +
+        " — " +
+        assignment.activity +
+        ": Table GM adjudication: " +
+        decision(repo, a.id, "shared-adjudication").reason
       );
     if (assignment.activity === "Make Camp")
       return (

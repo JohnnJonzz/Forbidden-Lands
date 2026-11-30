@@ -1004,3 +1004,7 @@ See [Phase 7.0C procedures, evidence, limits, screenshots and Windows update com
 ### Phase 7.0C.1: repair pending Cold checks
 
 Update the same Phase 7 branch and keep the existing profile. The hotfix rebuilds null Cold/Endurance requests through an explicit Recheck, preserves saved dice and Push costs, and adds scoped Roll Modifiers and reviewed saved-Endurance linking to the existing sheet roller. No reset or new campaign is needed. See [root causes, source evidence, recovery steps and Windows commands](docs/phase7-0c1-cold-followups.md).
+
+### Phase 7.0C.2: shared tabletop play
+
+Shared play is an explicit, backup-verified adoption of the **existing** profile. Players roll normally on their sheets; results collect into shared history and GM batches, resource dice update immediately once, and the existing quarter transaction remains the clock authority. Image Library navigation and authorized local Table GM Rules Library access are restored. See [the full report, screenshots, Windows adoption and rollback instructions](docs/phase7-0c2-shared-play.md). Do not reset or recreate the campaign to adopt this mode.
