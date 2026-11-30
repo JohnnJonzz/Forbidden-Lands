@@ -1,3 +1,4 @@
+import {chronicleEnabled} from "./chronicle";
 import {knowledgeEnabled} from "./knowledge";
 import {gmEnabled,gmTurnView} from "./gm-turns";
 import { sharedEnabled } from "./shared-store";
@@ -108,6 +109,7 @@ export function gameplayView(
   const queue = rollQueueForPrincipal(repo, id, principal);
   return {
     campaignKnowledge:knowledgeEnabled(repo,id),
+    dailyChronicle:chronicleEnabled(repo,id),
     gmFoundation: gmEnabled(repo,id),
     gmTurns:gmTurnView(repo,id),
     sharedPlay: sharedEnabled(repo, id),

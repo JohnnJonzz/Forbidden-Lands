@@ -164,7 +164,7 @@ export function CampaignKnowledge({
               <h4>{j.title}</h4>
               {j.knowledge && (
                 <small>
-                  {j.knowledge.quarter} · {j.knowledge.location} (
+                  {j.knowledge.chronicle === "daily" ? "Daily Chronicle · " : ""}{j.knowledge.quarter} · {j.knowledge.location} (
                   {j.knowledge.hex}) · {j.knowledge.visibility} ·{" "}
                   {j.knowledge.review}
                   {j.knowledge.origin === "AI-generated"

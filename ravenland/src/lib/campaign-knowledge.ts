@@ -66,6 +66,7 @@ export const captureSchema = z
 export type KnowledgeCapture = z.infer<typeof captureSchema>;
 export const journalKnowledgeSchema = z
   .object({
+    chronicle: z.literal("daily").optional(),
     visibility: z.enum(["Party Known", "GM Only"]),
     review: z.enum(["unreviewed", "confirmed", "corrected", "archived"]),
     date: z.string().max(160),

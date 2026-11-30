@@ -1,4 +1,6 @@
 "use client";
+import { sharedCompletionIntent } from "@/lib/shared-completion-intent";
+import { DailyChronicle } from "./daily-chronicle";
 import { CampaignKnowledge } from "./campaign-knowledge";
 import { ImageLibraryPanel } from "./image-library-panel";
 import { SharedPlayPanel } from "./shared-play-panel";
@@ -94,6 +96,11 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
   }, [campaignId]); // The page reads Phase 7 only; it never creates a legacy activity form.
   const transcriptPane = useRef<HTMLDivElement | null>(null);
   const followLatest = useRef(true);
+  const bypassChronicle = useRef(false);
+  const [nightReview, setNightReview] = useState<{
+    type: "declare";
+    text: string;
+  } | null>(null);
   useEffect(() => {
     if (panel !== "Conversation" || !followLatest.current) return;
     const frame = requestAnimationFrame(() => {
@@ -103,6 +110,15 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [panel, record?.session.messages.length]);
+  useEffect(() => {
+    if (nightReview)
+      requestAnimationFrame(() => {
+        if (transcriptPane.current) transcriptPane.current.scrollTop = 0;
+      });
+  }, [nightReview]);
+  useEffect(() => {
+    setNightReview(null);
+  }, [view?.clock.date, view?.clock.quarter]);
   const currentView = useRef<View | null>(null);
   currentView.current = view;
   useEffect(() => {
@@ -156,6 +172,18 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
       | { type: "plan" | "revise"; assignments: Assignment[] },
   ) {
     if (!view || busy) return;
+    if (
+      view.dailyChronicle &&
+      view.isTableGM &&
+      view.clock.quarter === "Night" &&
+      input.type === "declare" &&
+      !bypassChronicle.current &&
+      sharedCompletionIntent(input.text, view.clock.quarter)?.error === null
+    ) {
+      setNightReview(input);
+      return;
+    }
+    bypassChronicle.current = false;
     followLatest.current = true;
     setBusy(true);
     setError("");
@@ -350,20 +378,23 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
               </section>
             ) : panel === "Journal" ? (
               view.campaignKnowledge ? (
-                <CampaignKnowledge
-                  view={view}
-                  onChanged={() => void load()}
-                  onOpenSource={(id) => {
-                    setPanel("Conversation");
-                    setTimeout(
-                      () =>
-                        document
-                          .getElementById("message-" + id)
-                          ?.scrollIntoView({ block: "center" }),
-                      100,
-                    );
-                  }}
-                />
+                <>
+                  <DailyChronicle view={view} onChanged={() => void load()} />
+                  <CampaignKnowledge
+                    view={view}
+                    onChanged={() => void load()}
+                    onOpenSource={(id) => {
+                      setPanel("Conversation");
+                      setTimeout(
+                        () =>
+                          document
+                            .getElementById("message-" + id)
+                            ?.scrollIntoView({ block: "center" }),
+                        100,
+                      );
+                    }}
+                  />
+                </>
               ) : (
                 <section>
                   <h2>Journal & history</h2>
@@ -566,6 +597,25 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                   tabIndex={0}
                   aria-label="Scrollable adventure"
                 >
+                  {view.dailyChronicle &&
+                    view.isTableGM &&
+                    view.clock.quarter === "Night" && (
+                      <DailyChronicle
+                        view={view}
+                        requested={!!nightReview}
+                        onChanged={() => void load()}
+                        onContinue={
+                          nightReview
+                            ? () => {
+                                const input = nightReview;
+                                setNightReview(null);
+                                bypassChronicle.current = true;
+                                void submit(input);
+                              }
+                            : undefined
+                        }
+                      />
+                    )}
                   {!view.gmFoundation &&
                     (view.sharedPlay ? (
                       <SharedPlayPanel

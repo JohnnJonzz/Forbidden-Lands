@@ -1,4 +1,5 @@
 "use client";
+import { DailyChronicle } from "./daily-chronicle";
 import { useState } from "react";
 import type { gameplayView } from "@/server/gameplay/service";
 export function GameplayQuarter({
@@ -17,6 +18,7 @@ export function GameplayQuarter({
     [food, setFood] = useState<Record<string, string>>({}),
     [gear, setGear] = useState<Record<string, string>>({}),
     [water, setWater] = useState<Record<string, string>>({});
+  const [reviewChronicle, setReviewChronicle] = useState(false);
   const q = view.completion;
   if (!q) return null;
   async function command(operation: string, extra: object = {}) {
@@ -465,12 +467,27 @@ export function GameplayQuarter({
             <button
               className="quiet-button"
               disabled={!q.ready || busy}
-              onClick={() => void command("complete")}
+              onClick={() =>
+                view.dailyChronicle && view.clock.quarter === "Night"
+                  ? setReviewChronicle(true)
+                  : void command("complete")
+              }
             >
               Complete Quarter-Day
             </button>
           )}
         </>
+      )}
+      {reviewChronicle && (
+        <DailyChronicle
+          view={view}
+          requested
+          onChanged={onChanged}
+          onContinue={() => {
+            setReviewChronicle(false);
+            void command("complete");
+          }}
+        />
       )}
       <p>
         {q.autoComplete

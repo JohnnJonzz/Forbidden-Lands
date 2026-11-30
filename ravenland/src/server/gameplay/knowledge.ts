@@ -343,6 +343,7 @@ export function knowledgeContext(
       text: j.text.slice(0, 1600),
       knowledge: j.knowledge
         ? {
+            chronicle: j.knowledge.chronicle,
             visibility: j.knowledge.visibility,
             review: j.knowledge.review,
             date: j.knowledge.date,
@@ -424,7 +425,7 @@ export function knowledgeContext(
     }));
   return {
     knowledgePolicy:
-      "Corrected/approved canon takes precedence over old transcripts and Journal accounts. Claims, beliefs, rumors and theories are not facts. Pending proposals are unreviewed. Never expose GM-only records. Do not resolve an open mystery by inference.",
+      "Authoritative mechanics/map state outrank corrected/approved canon, which outranks individual event records, which outrank Daily Chronicles, which outrank conversation detail. Daily Chronicles are narrative accounts, never inventory or state ledgers. Corrected/approved canon takes precedence over old transcripts and Journal accounts. Claims, beliefs, rumors and theories are not facts. Pending proposals are unreviewed. Never expose GM-only records. Do not resolve an open mystery by inference.",
     currentSituation: {
       ...(row &&
       digest(JSON.parse(String(row.scene_ref))) === digest(sceneRef(s))
