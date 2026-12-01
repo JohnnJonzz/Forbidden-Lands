@@ -1,3 +1,4 @@
+import {simpleMode} from "./simple-mode";
 import type { ChronicleProvenance } from "../../lib/chronicle-provenance";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -237,6 +238,12 @@ export function chronicleSources(
         : [];
     })
     .slice(-4);
+  if (simpleMode(repo,id)) {
+    for (const row of repo.db.prepare("SELECT id,before_json,after_json FROM phase72_audit WHERE campaign_id=? AND operation='advance' ORDER BY rowid").all(id)) {
+      const from=JSON.parse(String(row.before_json)).campaign,to=JSON.parse(String(row.after_json)).campaign;
+      if(match(from.date)) completions.push({id:String(row.id),activityId:null,from,to,location:from.location,weather:from.weather,characterChanges:[]});
+    }
+  }
   const movement = (s.journey?.log ?? [])
     .filter((e) => e.kind === "travel" && match(e.before.date))
     .slice(-20)

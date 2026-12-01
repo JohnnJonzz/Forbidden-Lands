@@ -1,3 +1,4 @@
+import { simpleMode } from "./simple-mode";
 import { gmEnabled } from "./gm-turns";
 import { sharedEnabled } from "./shared-store";
 import { resourceSpec, consumeResource } from "./shared-dice";
@@ -656,6 +657,13 @@ export function executeRoll(
   die = (n: number) => randomInt(1, n + 1),
 ) {
   const c = rollCommandSchema.parse(raw);
+  const simple = simpleMode(repo, c.campaignId);
+  if (simple && (c.requestId || !["roll", "push", "keep"].includes(c.operation)))
+    throw new RollError(
+      "simple_mode_procedure_disabled",
+      "Only normal unlinked dice, Keep and Push are available in Simplified AI GM mode.",
+      "Use the normal sheet roller; procedural controls are disabled.",
+    );
   const enrolledProfile = requireProfile(repo, profile);
   if (enrolledProfile.campaignId !== c.campaignId)
     throw new RollError(
@@ -692,7 +700,7 @@ export function executeRoll(
       actual ??
       (hasCompletion(repo) &&
       record &&
-      c.operation === "roll" &&
+      (simple || c.operation === "roll") &&
       !c.requestId &&
       c.activityId === testRun(repo, c.campaignId)?.id
         ? {
@@ -843,7 +851,7 @@ export function executeRoll(
       } else {
         if (!spec) throw Error("Choose an unlinked dice expression or pool."); // Unlinked pools are explicitly miscellaneous; request linking separately verifies the actual sheet and modifiers.
       }
-      if (sharedEnabled(repo, c.campaignId) && !r && !c.resource && spec) {
+      if (!simple && sharedEnabled(repo, c.campaignId) && !r && !c.resource && spec) {
         const candidates = requests(repo, c.campaignId).filter(
           (q) =>
             q.activityId === a.id &&
@@ -1251,7 +1259,7 @@ export function executeRoll(
       fp,
       JSON.stringify({ rollId }),
     );
-    if (sharedEnabled(repo, c.campaignId)) {
+    if (!simple && sharedEnabled(repo, c.campaignId)) {
       db.exec("SAVEPOINT shared_effects");
       try {
         applyVerifiedStationaryEffects(repo, c.campaignId);
@@ -1260,8 +1268,8 @@ export function executeRoll(
         db.exec("ROLLBACK TO shared_effects");
         db.exec("RELEASE shared_effects");
       }
-    } else applyVerifiedStationaryEffects(repo, c.campaignId);
-    const completion = attemptAutomatic(repo, c.campaignId);
+    } else if (!simple) applyVerifiedStationaryEffects(repo, c.campaignId);
+    const completion = simple ? undefined : attemptAutomatic(repo, c.campaignId);
     db.exec("COMMIT");
     return {
       completion,

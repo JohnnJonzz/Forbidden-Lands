@@ -1,3 +1,4 @@
+import { simpleMode, rejectProcedural } from "./simple-mode";
 import {chronicleEnabled} from "./chronicle";
 import {knowledgeEnabled} from "./knowledge";
 import {gmEnabled,gmTurnView} from "./gm-turns";
@@ -106,14 +107,16 @@ export function gameplayView(
       elapsedQuarters: s.calendarState?.elapsedQuarters ?? null,
     },
     stale = !!state && hash(state.clockRef) !== hash(clock);
+  const simple = simpleMode(repo, id);
   const queue = rollQueueForPrincipal(repo, id, principal);
   return {
+    simpleMode: simple,
     campaignKnowledge:knowledgeEnabled(repo,id),
     dailyChronicle:chronicleEnabled(repo,id),
     gmFoundation: gmEnabled(repo,id),
     gmTurns:gmTurnView(repo,id),
     sharedPlay: sharedEnabled(repo, id),
-    completion: quarterForPrincipal(repo, id, principal),
+    completion: simple ? null : quarterForPrincipal(repo, id, principal),
     run: testRun(repo, id),
     campaignName: s.campaign.name,
     consumptionCheckpoint: s.activityState?.settings.checkpoint ?? "Night",
@@ -121,7 +124,7 @@ export function gameplayView(
     provisions: (s.activityState?.provisions ?? []).map((p) =>
       tableGM(repo, id, principal).isTableGM ? p : { ...p, hazard: null },
     ),
-    milestone: sharedEnabled(repo, id)
+    milestone: simple ? "7.2" : sharedEnabled(repo, id)
       ? "7.0C.2"
       : hasCompletion(repo)
         ? "7.0C"
@@ -152,7 +155,7 @@ export function gameplayView(
     })),
     actorId: actor,
     isTableGM: tableGM(repo, id, principal).isTableGM,
-    blockers: stale
+    blockers: simple ? [] : stale
       ? [
           "The authoritative clock changed outside this plan. This activity cannot be continued or replayed.",
         ]
@@ -179,9 +182,9 @@ export function gameplayView(
         at: String(e.created_at),
       })),
     capabilities: {
-      planning: true,
+      planning: !simple,
       dice: hasRollQueue(repo),
-      completion: hasCompletion(repo),
+      completion: !simple && hasCompletion(repo),
       encounters: false,
       travel: false,
     },
@@ -200,6 +203,7 @@ export function executeGameplay(
   profile?: string,
 ): GameplayResult {
   const c = gameplayCommandSchema.parse(raw);
+  rejectProcedural(repo, c.campaignId);
   enrolled(repo, c.campaignId, profile);
   authorize(repo, c.campaignId, c.actorId, principal, true);
   const {

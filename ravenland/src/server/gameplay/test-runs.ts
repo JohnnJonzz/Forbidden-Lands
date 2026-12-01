@@ -1,3 +1,4 @@
+import { rejectProcedural } from "./simple-mode";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -231,6 +232,7 @@ export function resetTest(
   file?: string,
 ) {
   const c = resetCommandSchema.parse(raw);
+  rejectProcedural(repo,c.campaignId);
   authorize(repo, c.campaignId, c.actorId, p, file);
   const db = repo.db;
   db.exec("BEGIN IMMEDIATE");

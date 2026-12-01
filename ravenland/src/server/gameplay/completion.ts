@@ -1,3 +1,4 @@
+import { simpleMode, rejectProcedural } from "./simple-mode";
 import {
   sharedEnabled,
   sharedBaseline,
@@ -203,6 +204,7 @@ export function applyVerifiedStationaryEffects(
   repo: SqliteCampaignRepository,
   id: string,
 ) {
+  if (simpleMode(repo,id)) return;
   const a = currentActivity(repo, id);
   if (!a || !isCompletionActivity(repo, a.id)) return;
   const s = structuredClone(repo.get(id)!.session),
@@ -829,6 +831,7 @@ export function executeQuarter(
 ) {
   const c = quarterCommandSchema.parse(raw),
     p = requireProfile(repo, file);
+  rejectProcedural(repo,c.campaignId);
   requireCharacterAccess(principal, c.campaignId, c.actorId);
   if (
     p.campaignId !== c.campaignId ||
@@ -1224,6 +1227,7 @@ export function commitQuarter(
   id: string,
   actor: string,
 ) {
+  rejectProcedural(repo,id);
   const view = quarterView(repo, id)!;
   if (!view.ready)
     throw Error(
@@ -1715,6 +1719,7 @@ export function commitQuarter(
 }
 
 export function attemptAutomatic(repo: SqliteCampaignRepository, id: string) {
+  if (simpleMode(repo,id)) return null;
   if (!hasCompletion(repo)) return null;
   const pref = repo.db
     .prepare("SELECT * FROM phase7_quarter_settings WHERE campaign_id=?")

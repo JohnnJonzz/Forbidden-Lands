@@ -1,3 +1,4 @@
+import { simpleMode, rejectProcedural } from "./simple-mode";
 import {
   committedConsumption,
   retireSatisfiedDailyRequests,
@@ -297,6 +298,10 @@ export function gmContext(
   if (!gmEnabled(repo, id)) return compact;
   return {
     ...compact,
+    ...(simpleMode(repo,id) ? {due:[],needsDue:false,assignments:[],checkpoint:undefined} : {}),
+    simpleMode: simpleMode(repo,id),
+    availableImages: simpleMode(repo,id) ? repo.db.prepare("SELECT image_id AS id,name,category FROM campaign_images WHERE campaign_id=? AND category IN ('Terrain','Location','Scene') LIMIT 30").all(id) : undefined,
+    mapContext: simpleMode(repo,id) ? (()=>{const row=repo.db.prepare('SELECT public_data FROM geography_hexes WHERE coordinate=?').get(state.clock.hex);return {current:row?JSON.parse(String(row.public_data)):null,adjacent:repo.db.prepare('SELECT to_hex FROM geography_edges WHERE from_hex=?').all(state.clock.hex)};})() : undefined,
     conversation: repo
       .get(id)!
       .session.messages.slice(knowledgeEnabled(repo, id) ? -16 : -24)
@@ -330,11 +335,11 @@ export function gmContext(
       })),
     verifiedMechanics: {
       blockers:
-        quarterForPrincipal(repo, id, null)?.blockers.map((b) => ({
+        (simpleMode(repo,id) ? null : quarterForPrincipal(repo, id, null))?.blockers.map((b) => ({
           kind: b.kind,
           description: b.description,
         })) ?? [],
-      quarter: "open until an actual committed completion receipt",
+      quarter: simpleMode(repo,id) ? "Changes only through the authorized Advance Quarter-Day control; no procedure gates." : "open until an actual committed completion receipt",
       clock: state.clock,
       resourceStatus: state.resourceStatus.map((x) => ({
         name: x.name,
@@ -411,6 +416,7 @@ export async function submitBatch(
   narrator?: SharedNarrator,
 ): Promise<any> {
   const c = command.parse(raw);
+  if (!["batch","scene"].includes(c.operation)) rejectProcedural(repo,c.campaignId);
   if (
     c.operation === "batch" &&
     gmEnabled(repo, c.campaignId) &&
@@ -883,8 +889,9 @@ export async function sharedConverse(
 ): Promise<any> {
   const view = gameplayView(repo, c.campaignId, c.actorId, p, file);
   assertRun(repo, c.campaignId, c.runId);
+  const simple = simpleMode(repo, c.campaignId);
   if (
-    /^(?:I |Table GM )?(?:adjudicate|accept narrative|accept the narrative)/i.test(
+    !simple && /^(?:I |Table GM )?(?:adjudicate|accept narrative|accept the narrative)/i.test(
       c.text,
     )
   ) {
@@ -911,7 +918,7 @@ export async function sharedConverse(
     /\b(?:describe|narrate|atmospher(?:e|ic)|continue (?:the |our )?(?:scene|story|adventure))\b/i.test(
       c.text,
     );
-  const completion = sharedCompletionIntent(c.text, view.clock.quarter);
+  const completion = simple ? null : sharedCompletionIntent(c.text, view.clock.quarter);
   if (completion?.error) throw Error(completion.error);
   if (completion) {
     let operationResult: any;
@@ -1045,7 +1052,7 @@ export async function sharedConverse(
     };
   }
   if (
-    !narrativeRequest &&
+    !simple && !narrativeRequest &&
     /\b(?:everyone|all|party)\b.*\bsleeps?\b/i.test(c.text) &&
     (!gmEnabled(repo, c.campaignId) ||
       !/^\s*(?:can|could|would|should|how|why|what|if)\b|\?\s*$/i.test(
@@ -1075,7 +1082,7 @@ export async function sharedConverse(
     view.activity?.status === "clarification" ? view.activity.assignments : [],
   );
   if (
-    !narrativeRequest &&
+    !simple && !narrativeRequest &&
     intent.recognized &&
     (!gmEnabled(repo, c.campaignId) || !intent.question)
   ) {
@@ -1222,6 +1229,7 @@ export async function sharedConverse(
             ? "mock"
             : "openai",
         text,
+        ...(simple && narrative.reply?.imageId && repo.db.prepare("SELECT 1 FROM campaign_images WHERE campaign_id=? AND image_id=? AND category IN ('Terrain','Location','Scene')").get(c.campaignId,narrative.reply.imageId) ? {sceneImageId:narrative.reply.imageId} : {}),
         ...(gmEnabled(repo, c.campaignId)
           ? { createdAt: new Date().toISOString(), aiRequestId: c.operationId }
           : {}),
@@ -1272,7 +1280,7 @@ export async function autoCollectShared(
   id: string,
   p: CharacterPrincipal | null,
 ) {
-  if (!sharedEnabled(repo, id)) return;
+  if (!sharedEnabled(repo, id) || simpleMode(repo,id)) return;
   const a = currentActivity(repo, id),
     s = repo.get(id)!.session,
     run = testRun(repo, id)!;

@@ -1,3 +1,5 @@
+import { existsSync,readFileSync } from "node:fs";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { readProfile, profileFile } from "../src/server/gameplay/profile";
@@ -27,6 +29,7 @@ const child = spawn(
     stdio: "inherit",
     env: {
       ...process.env,
+      ...(existsSync(join(p.root,"player-grants.json")) ? { RAVENLAND_PLAYER_GRANTS:readFileSync(join(p.root,"player-grants.json"),"utf8") } : {}),
       RAVENLAND_PHASE7_PROFILE: filename,
       RAVENLAND_DB_PATH: p.database,
       RAVENLAND_IMAGE_DIR: p.images,

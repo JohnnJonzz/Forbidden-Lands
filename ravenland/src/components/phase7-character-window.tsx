@@ -75,7 +75,7 @@ export function Phase7CharacterWindow({
       throw Error(
         "This test run changed. Reload this character window before rolling or editing the new run.",
       );
-    if ((!v.activity && !v.completion) || !v.rolls)
+    if ((!v.simpleMode && !v.activity && !v.completion) || !v.rolls)
       throw Error("Save the current Phase 7 activity first.");
     let request = null,
       expression: DiceSpec | undefined,
@@ -262,9 +262,10 @@ export function Phase7CharacterWindow({
           dice={storage.record?.session.dice ?? []}
           onDice={onDice}
           phase7Roller={
-            view?.completion && view.rolls
+            (view?.simpleMode || view?.completion) && view.rolls
               ? {
                   sharedPlay: view.sharedPlay,
+                  simpleMode: view.simpleMode,
                   requests: view.rolls.requests,
                   isTableGM: view.isTableGM,
                   preferredId:

@@ -1,4 +1,5 @@
 "use client";
+import { SimpleGameplay } from "./simple-gameplay";
 import { sharedCompletionIntent } from "@/lib/shared-completion-intent";
 import { DailyChronicle } from "./daily-chronicle";
 import { CampaignKnowledge } from "./campaign-knowledge";
@@ -283,6 +284,7 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
         {error && <p role="alert">{error}</p>}
       </main>
     );
+  if (view.simpleMode) return <SimpleGameplay view={view} record={record} onChanged={load} />;
   const openSheet = (id: string) => {
     window.open(
       `/campaigns/${campaignId}/characters/${id}`,

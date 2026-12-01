@@ -1,3 +1,4 @@
+import {simpleMode} from "./simple-mode";
 import { retireSatisfiedDailyRequests } from "./resource-reconciliation";
 import { sharedSatisfied, satisfySharedNeed } from "./shared-store";
 import { RollError } from "./roll-errors";
@@ -31,7 +32,7 @@ export function resourceSpec(
       "This daily resource was already consumed today.",
       "Use the saved result in shared history; do not repeat consumption.",
     );
-  rollRules(repo, id).find(
+  if (!simpleMode(repo,id)) rollRules(repo, id).find(
     /Resource Die.*1 or 2.*decrease.*one step/i,
     "Resource dice",
   );
