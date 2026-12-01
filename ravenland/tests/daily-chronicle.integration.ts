@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { realpathSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { knowledgeFixture } from "./campaign-knowledge-fixture";
 import { adoptDailyChronicle } from "../scripts/phase7-daily-chronicle";
 import {
@@ -34,6 +36,145 @@ function mechanics(f: any) {
   const { messages, journal, ...rest } = f.repo.get(f.id)!.session;
   return rest;
 }
+test("the actual npm Daily Chronicle entrypoint installs migration 008 on an adopted B profile without changing campaign data", async () => {
+  const f = await knowledgeFixture();
+  let reader = f.repo;
+  try {
+    const before = reader.get(f.id);
+    const existingTables = reader.db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'phase7_schema_migrations' AND sql NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name",
+      )
+      .all()
+      .map((row) => String(row.name));
+    // Snapshot ordinary tables and FTS backing tables, not computed virtual views.
+    // Hash stored rows so assertion failures cannot print private sourcebook bodies.
+    const storedData = () =>
+      Object.fromEntries(
+        existingTables.map((name) => [
+          name,
+          createHash("sha256")
+            .update(
+              JSON.stringify(
+                reader.db
+                  .prepare('SELECT * FROM "' + name.replaceAll('"', '""') + '"')
+                  .all(),
+              ),
+            )
+            .digest("hex"),
+        ]),
+      );
+    const beforeData = storedData();
+    const beforeMigrations = reader.db
+      .prepare("SELECT * FROM phase7_schema_migrations ORDER BY version")
+      .all();
+
+    assert.ok(
+      reader.db
+        .prepare(
+          "SELECT 1 FROM phase7_schema_migrations WHERE version='007_campaign_knowledge'",
+        )
+        .get(),
+    );
+    assert.equal(
+      reader.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE name='phase7_chronicles'")
+        .get(),
+      undefined,
+    );
+    const npmEntrypoint = process.env.npm_execpath;
+    assert.ok(
+      npmEntrypoint,
+      "Run this CLI regression using npm run test:daily-chronicle or npm run test:phase7.",
+    );
+    // Execute npm itself through Node, avoiding platform-specific npm.cmd shell quoting.
+    const npmCli = join(dirname(realpathSync(npmEntrypoint)), "npm-cli.js");
+    const run = () => {
+      // Model the documented stopped-profile workflow, then reopen after the CLI migration.
+      reader.close();
+      const result = spawnSync(
+        process.execPath,
+        [
+          npmCli,
+          "run",
+          "--silent",
+          "phase7:daily-chronicle",
+          "--",
+          "--directory",
+          f.p.root,
+          "--backup",
+          join(f.root, "backup"),
+        ],
+        {
+          cwd: process.cwd(),
+          encoding: "utf8",
+          timeout: 30000,
+        },
+      );
+      assert.equal(result.error, undefined);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      reader = new SqliteCampaignRepository(f.p.database, { readOnly: true });
+      assert.deepEqual(JSON.parse(result.stdout.trim()), {
+        milestone: "7.1B.1",
+        campaignId: f.id,
+        sessionReplaced: false,
+        clockAdvanced: false,
+        historicalRollsReplayed: false,
+      });
+    };
+    run();
+    assert.ok(
+      reader.db
+        .prepare(
+          "SELECT 1 FROM phase7_schema_migrations WHERE version='008_daily_chronicle'",
+        )
+        .get(),
+    );
+    for (const table of ["phase7_chronicles", "phase7_chronicle_generations"]) {
+      assert.ok(
+        reader.db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
+          .get(table),
+      );
+      assert.equal(
+        reader.db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n,
+        0,
+      );
+    }
+    assert.deepEqual(reader.get(f.id), before);
+    assert.deepEqual(storedData(), beforeData);
+    assert.deepEqual(
+      reader.db
+        .prepare(
+          "SELECT * FROM phase7_schema_migrations WHERE version<>'008_daily_chronicle' ORDER BY version",
+        )
+        .all(),
+      beforeMigrations,
+    );
+    run();
+    assert.equal(
+      reader.db
+        .prepare(
+          "SELECT COUNT(*) n FROM phase7_schema_migrations WHERE version='008_daily_chronicle'",
+        )
+        .get()!.n,
+      1,
+    );
+    assert.deepEqual(reader.get(f.id), before);
+    assert.deepEqual(storedData(), beforeData);
+    assert.deepEqual(
+      reader.db
+        .prepare(
+          "SELECT * FROM phase7_schema_migrations WHERE version<>'008_daily_chronicle' ORDER BY version",
+        )
+        .all(),
+      beforeMigrations,
+    );
+  } finally {
+    if (reader.db.isOpen) reader.close();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
 test("explicit Chronicle adoption preserves Session, requires a backup, and is idempotent", async () => {
   const f = await knowledgeFixture();
   try {

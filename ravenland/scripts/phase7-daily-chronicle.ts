@@ -64,7 +64,7 @@ if (process.argv[1]?.endsWith("phase7-daily-chronicle.ts"))
       throw Error(
         "Use --directory <existing-shared-profile> --backup <verified-stopped-backup>.",
       );
-    console.log(JSON.stringify(adoptCampaignKnowledge(args[1], args[3])));
+    console.log(JSON.stringify(adoptDailyChronicle(args[1], args[3])));
   } catch (e) {
     console.error((e as Error).message);
     process.exitCode = 1;
