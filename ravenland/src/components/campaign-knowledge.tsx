@@ -164,13 +164,27 @@ export function CampaignKnowledge({
               <h4>{j.title}</h4>
               {j.knowledge && (
                 <small>
-                  {j.knowledge.chronicle === "daily" ? "Daily Chronicle · " : ""}{j.knowledge.quarter} · {j.knowledge.location} (
+                  {j.knowledge.chronicle === "daily"
+                    ? "Daily Chronicle · "
+                    : ""}
+                  {j.knowledge.quarter} · {j.knowledge.location} (
                   {j.knowledge.hex}) · {j.knowledge.visibility} ·{" "}
                   {j.knowledge.review}
                   {j.knowledge.origin === "AI-generated"
                     ? " · AI-generated account"
                     : ""}
                 </small>
+              )}
+              {j.knowledge?.chronicle && (
+                <small>
+                  Content origin:{" "}
+                  {j.knowledge.chronicleSource?.origin ??
+                    "manual/legacy — automatic generation unverified"}
+                  {j.knowledge.chronicleSource?.edited ? " · GM edited" : ""}
+                </small>
+              )}
+              {j.knowledge?.origin === "Table GM" && !j.knowledge.chronicle && (
+                <small>GM-authored Journal entry (manual)</small>
               )}
               <p>{j.text}</p>
               {!!j.knowledge?.characterIds.length && (

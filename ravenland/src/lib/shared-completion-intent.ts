@@ -1,6 +1,6 @@
 export function sharedCompletionIntent(text: string, quarter: string) {
   if (
-    /[?]|\b(?:not|never|don.t|yesterday|tomorrow|maybe|if|can we|could we)\b/i.test(
+    /[?"“”]|\b(?:not|never|don.t|yesterday|tomorrow|maybe|if|can we|could we)\b/i.test(
       text,
     )
   )
@@ -10,7 +10,7 @@ export function sharedCompletionIntent(text: string, quarter: string) {
     (["Morning", "Day", "Evening", "Night"].indexOf(quarter) + 1) % 4
   ];
   const finish =
-    /^(?:please )?(?:return to camp and )?(?:complete|finish|close) (?:the |this |current )?(?:(Morning|Day|Evening|Night)(?: quarter[- ]day)?|quarter[- ]?day|quarter)$/i.exec(
+    /(?:^|[,.!]\s*)(?:please )?(?:return to camp and )?(?:complete|finish|close) (?:the |this |current )?(?:(Morning|Day|Evening|Night)(?: quarter(?:[- ]day)?)?|quarter[- ]?day|quarter)$/i.exec(
       v,
     );
   const advance =

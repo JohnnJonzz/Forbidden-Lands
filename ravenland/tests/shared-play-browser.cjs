@@ -124,12 +124,10 @@ const { sharedFixture } = require("./shared-play-fixture.ts");
         .count(),
       0,
     );
-    assert.equal(
-      (await page
-        .getByText("Forbidden Lands Players Handbook", { exact: true })
-        .count()) > 0,
-      true,
-    );
+    await page
+      .getByText("Forbidden Lands Players Handbook", { exact: true })
+      .first()
+      .waitFor();
     await page
       .getByRole("button", { name: "Image Library", exact: true })
       .click();

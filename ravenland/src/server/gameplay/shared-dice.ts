@@ -1,3 +1,4 @@
+import { retireSatisfiedDailyRequests } from "./resource-reconciliation";
 import { sharedSatisfied, satisfySharedNeed } from "./shared-store";
 import { RollError } from "./roll-errors";
 import type { SqliteCampaignRepository } from "../sqlite";
@@ -79,6 +80,7 @@ export function consumeResource(
           status: "satisfied",
         }),
       );
+    retireSatisfiedDailyRequests(repo, id, s, "resource-service");
     repo.db
       .prepare(
         "UPDATE phase7_conditions SET state_json=json_set(state_json,'$.status','cleared') WHERE campaign_id=? AND run_id=? AND character_id=? AND condition_key=?",

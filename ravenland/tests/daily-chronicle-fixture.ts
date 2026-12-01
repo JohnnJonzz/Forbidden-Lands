@@ -77,6 +77,8 @@ export async function chronicleFixture(directory?: string) {
 
 export async function readyNight(
   f: Awaited<ReturnType<typeof chronicleFixture>>,
+  consume = true,
+  nightPlan = "Edrus sleeps, Grogahx sleeps, Rose sleeps, and Elyanna sleeps.",
 ) {
   const { executeRoll } = await import("../src/server/gameplay/roll-engine");
   const s = structuredClone(f.repo.get(f.id)!.session);
@@ -103,14 +105,15 @@ export async function readyNight(
       () => 6,
     );
   f.quarter({ operation: "complete" });
-  f.plan("Edrus sleeps, Grogahx sleeps, Rose sleeps, and Elyanna sleeps.");
-  for (const ch of f.repo.get(f.id)!.session.characters)
-    for (const resource of ["food", "water"])
-      executeRoll(
-        f.repo,
-        dice(ch.id, { kind: "dice", expression: "D8" }, { resource }),
-        f.principal,
-        f.file,
-        () => 2,
-      );
+  f.plan(nightPlan);
+  if (consume)
+    for (const ch of f.repo.get(f.id)!.session.characters)
+      for (const resource of ["food", "water"])
+        executeRoll(
+          f.repo,
+          dice(ch.id, { kind: "dice", expression: "D8" }, { resource }),
+          f.principal,
+          f.file,
+          () => 2,
+        );
 }

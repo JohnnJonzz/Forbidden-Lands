@@ -10,6 +10,10 @@ export function SharedPlayPanel({
   onChanged: () => void;
 }) {
   const [historyLimit, setHistoryLimit] = useState(40);
+  const [confirmedEffect, setConfirmedEffect] = useState(false),
+    [confirmedResource, setConfirmedResource] = useState<"food" | "water">(
+      "food",
+    );
   const [disconnected, setDisconnected] = useState(false);
   const [state, setState] = useState<ReturnType<typeof sharedView>>(null),
     [selected, setSelected] = useState<string[]>([]),
@@ -122,9 +126,171 @@ export function SharedPlayPanel({
       setBusy(false);
     }
   }
+  async function recordWarmth(characterId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const fresh = await fetch(
+          "/api/gameplay?" +
+            new URLSearchParams({
+              campaignId: view.campaignId,
+              actorId: view.actorId,
+            }),
+          { cache: "no-store" },
+        ),
+        v = await fresh.json();
+      if (!fresh.ok) throw Error(v.error);
+      const r = await fetch("/api/gameplay/quarter", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            campaignId: view.campaignId,
+            actorId: view.actorId,
+            runId: v.run.id,
+            activityId: v.activity?.id ?? null,
+            revision: v.campaignRevision,
+            operationId: crypto.randomUUID(),
+            operation: "warmth",
+            characterId,
+            reason,
+          }),
+        }),
+        out = await r.json();
+      if (!r.ok) throw Error(out.error);
+      onChanged();
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section aria-label="Shared dice history">
       <h3>Shared dice history</h3>
+      {view.isTableGM &&
+        view.completion?.blockers.some((b) => b.kind === "warmth") && (
+          <details open>
+            <summary>Actual warmth required</summary>
+            <p>
+              Cold recovery needs real warmth, confirmed by the Table GM.
+              Narration or accepting other results does not provide it.
+            </p>
+            <input
+              aria-label="Actual warmth reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            {view.completion.blockers
+              .filter((b) => b.kind === "warmth")
+              .map((b) => (
+                <button
+                  key={b.key}
+                  className="quiet-button"
+                  disabled={busy || reason.trim().length < 12}
+                  onClick={() => void recordWarmth(b.key.replace(/^warm:/, ""))}
+                >
+                  Record actual warmth:{" "}
+                  {view.party.find((p) => p.id === b.key.replace(/^warm:/, ""))
+                    ?.name ?? b.key}
+                </button>
+              ))}
+          </details>
+        )}
+
+      {state &&
+        (state.needsDue || state.resourceStatus.some((x) => x.satisfied)) && (
+          <p aria-label="Daily Food and Water status">
+            Food and Water:{" "}
+            {state.resourceStatus.filter((x) => x.satisfied).length} of{" "}
+            {state.resourceStatus.length} satisfied.
+            {state.resourceStatus.some((x) => !x.satisfied)
+              ? " Still needed: " +
+                state.resourceStatus
+                  .filter((x) => !x.satisfied)
+                  .map((x) => x.name + " " + x.resource)
+                  .join(", ")
+              : ""}
+          </p>
+        )}
+      {state &&
+        !state.needsDue &&
+        !state.resourceStatus.some((x) => x.satisfied) && (
+          <p aria-label="Daily Food and Water status">
+            The daily Food/Water checkpoint is not due. Previous consumption
+            remains in saved history.
+          </p>
+        )}
+      {view.isTableGM && (
+        <button
+          className="quiet-button"
+          disabled={busy}
+          onClick={() =>
+            void act("reconcile-resources", {
+              reason:
+                "Review existing committed Food and Water receipts without replaying any dice or resource effects.",
+            })
+          }
+        >
+          Reconcile saved Food and Water receipts
+        </button>
+      )}
+      {view.isTableGM && (
+        <details>
+          <summary>Review an ambiguous saved resource result</summary>
+          <p>
+            Select one result in saved history. This confirms an existing
+            effect; it never rolls again or changes a resource die. The server
+            requires matching character, current in-world day, die, result and
+            current resource value.
+          </p>
+          <label>
+            Resource{" "}
+            <select
+              value={confirmedResource}
+              onChange={(e) =>
+                setConfirmedResource(e.target.value as "food" | "water")
+              }
+            >
+              <option value="food">Food</option>
+              <option value="water">Water</option>
+            </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={confirmedEffect}
+              onChange={(e) => setConfirmedEffect(e.target.checked)}
+            />
+            I confirm this was the selected resource consumption and its
+            required effect was already applied.
+          </label>
+          <input
+            aria-label="Existing resource confirmation reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <button
+            disabled={
+              busy ||
+              selected.length !== 1 ||
+              !confirmedEffect ||
+              reason.trim().length < 12
+            }
+            onClick={() =>
+              void act("confirm-resource-receipt", {
+                rollIds: selected,
+                resource: confirmedResource,
+                effectAlreadyApplied: true,
+                reason,
+              })
+            }
+          >
+            Confirm existing resource receipt
+          </button>
+        </details>
+      )}
+
       {disconnected && (
         <p role="status">
           Connection interrupted. Reconnecting to the saved campaign…
@@ -192,6 +358,13 @@ export function SharedPlayPanel({
                   ? d.utility.total
                   : d.result.successes + " successes"}
                 {d.result.pushed ? " · pushed once" : ""}
+                {d.resourceEffect
+                  ? " · resource effect applied · daily need satisfied"
+                  : ""}
+                {state.batches.some((b) => b.rollIds.includes(d.id))
+                  ? " · GM submission: " +
+                    state.batches.find((b) => b.rollIds.includes(d.id))!.status
+                  : " · saved; sharing with GM optional"}
               </label>
               <small>
                 {d.createdAt} · {d.clock?.date ?? "Preserved historical roll"}{" "}

@@ -18,15 +18,16 @@ export async function narrateTransition(
   id: string,
   narrator?: TransitionNarrator,
   file?: string,
+  completionId?: string,
 ) {
   if (!hasCompletion(repo)) return;
   const run = testRun(repo, id);
   if (!run) return;
   const row = repo.db
     .prepare(
-      "SELECT c.*,n.status,n.text FROM phase7_completions c JOIN phase7_transition_narrations n ON n.completion_id=c.id WHERE c.campaign_id=? AND c.run_id=? AND n.status='pending' ORDER BY c.rowid LIMIT 1",
+      "SELECT c.*,n.status,n.text FROM phase7_completions c JOIN phase7_transition_narrations n ON n.completion_id=c.id WHERE c.campaign_id=? AND c.run_id=? AND n.status='pending' AND (? IS NULL OR c.id=?) ORDER BY c.rowid LIMIT 1",
     )
-    .get(id, run.id);
+    .get(id, run.id, completionId ?? null, completionId ?? null);
   if (!row) return;
   const packet = JSON.parse(String(row.packet_json));
   const current = repo.get(id)!.session.campaign;
@@ -61,7 +62,7 @@ export async function narrateTransition(
       "transition",
       { completionId: row.id },
       async () => {
-        await narrateTransition(repo, id, narrator, file);
+        await narrateTransition(repo, id, narrator, file, completionId);
         return { completionId: row.id };
       },
       file,

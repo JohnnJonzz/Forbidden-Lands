@@ -757,6 +757,17 @@ export function executeKnowledge(
                 origin: "Table GM",
               }),
         };
+      if (
+        entry.knowledge?.chronicle &&
+        entry.knowledge.chronicleSource &&
+        c.operation !== "journal-restore"
+      )
+        entry.knowledge.chronicleSource = {
+          ...entry.knowledge.chronicleSource,
+          currentTextHash: digest(entry.text),
+          edited:
+            entry.knowledge.chronicleSource.generatedTextHash !== digest(entry.text),
+        };
       if (entry.knowledge) {
         entry.knowledge.revision = (old?.knowledge?.revision ?? 0) + 1;
         if (c.operation === "journal-restore")

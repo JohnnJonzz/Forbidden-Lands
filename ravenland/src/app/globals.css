@@ -176,3 +176,5 @@ button.party-member{width:100%;padding:4px 0;border:0;background:transparent;tex
 @media(max-height:560px){.fixed-conversation{overflow-y:auto}.conversation-layout{display:block;flex:none;overflow:visible}.conversation-layout>.phase7-conversation-frame{display:block}.conversation-layout .phase7-gameplay-scroll{overflow:visible}.conversation-layout .composer-area{position:sticky;bottom:0}}
 
 .daily-chronicle {border:1px solid var(--line);padding:12px;margin-bottom:12px;background:var(--panel)}.daily-chronicle textarea{display:block;width:100%;min-height:180px;background:var(--bg);color:var(--text)}.daily-chronicle label{display:block;margin:8px 0}.daily-chronicle button{margin:4px}.daily-chronicle input,.daily-chronicle select{max-width:100%;background:var(--bg);color:var(--text)}
+
+.daily-chronicle button{border:1px solid #62583a;border-radius:4px;padding:7px 12px;background:#34372d;color:var(--text);cursor:pointer}.daily-chronicle button:hover{background:#454936}.daily-chronicle button:disabled{opacity:.5;cursor:default}

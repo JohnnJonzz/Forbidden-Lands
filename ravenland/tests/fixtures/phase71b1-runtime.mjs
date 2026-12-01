@@ -1,3 +1,4 @@
+process.env.RAVENLAND_CONTROLLED_PROVIDER='1';
 // Controlled SDK transport. Never sends credentials or requests to the network.
 import {appendFileSync,readFileSync} from 'node:fs';
 const prior=globalThis.fetch;

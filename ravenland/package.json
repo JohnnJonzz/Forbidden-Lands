@@ -126,7 +126,7 @@
     "test:gameplay-interface:security-browser": "node --import tsx tests/gameplay-interface-security-browser.cjs",
     "test:gameplay-completion": "tsx --test tests/stationary-completion.integration.ts",
     "test:gameplay-completion:browser": "node --import tsx tests/stationary-completion-browser.cjs",
-    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts tests/shared-play.integration.ts tests/gm-foundation.integration.ts tests/shared-narration.integration.ts tests/campaign-knowledge.integration.ts tests/daily-chronicle.integration.ts",
+    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts tests/shared-play.integration.ts tests/gm-foundation.integration.ts tests/shared-narration.integration.ts tests/campaign-knowledge.integration.ts tests/daily-chronicle.integration.ts tests/gameplay-integrity.integration.ts tests/chronicle-generation.integration.ts",
     "test:cold-followups": "tsx --test tests/cold-followups.integration.ts",
     "test:cold-followups:browser": "node --import tsx tests/cold-followups-browser.cjs",
     "phase7:shared-play": "tsx scripts/phase7-shared-play.ts",
@@ -144,7 +144,16 @@
     "test:campaign-knowledge:browser": "node --import tsx tests/campaign-knowledge-browser.cjs",
     "phase7:daily-chronicle": "tsx scripts/phase7-daily-chronicle.ts",
     "test:daily-chronicle": "tsx --test tests/daily-chronicle.integration.ts",
-    "test:daily-chronicle:browser": "node --import tsx tests/daily-chronicle-browser.cjs"
+    "test:daily-chronicle:browser": "node --import tsx tests/daily-chronicle-browser.cjs",
+    "test:gameplay-integrity": "tsx --test tests/gameplay-integrity.integration.ts",
+    "test:chronicle-generation": "tsx --test tests/chronicle-generation.integration.ts",
+    "test:gameplay-integrity:browser": "node --import tsx tests/gameplay-integrity-browser.cjs",
+    "test:chronicle-generation:browser": "node --import tsx tests/chronicle-automatic-browser.cjs",
+    "test:chronicle-generation:live": "node --import tsx tests/chronicle-automatic-browser.cjs --live",
+    "phase7:resource-status": "tsx scripts/phase7-resource-status.ts",
+    "pretest:gameplay-integrity:browser": "node scripts/generate-sheet.mjs",
+    "pretest:chronicle-generation:browser": "node scripts/generate-sheet.mjs",
+    "pretest:chronicle-generation:live": "node scripts/generate-sheet.mjs"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

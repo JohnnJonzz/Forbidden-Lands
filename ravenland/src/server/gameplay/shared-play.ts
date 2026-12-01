@@ -1,4 +1,9 @@
 import {
+  committedConsumption,
+  retireSatisfiedDailyRequests,
+  confirmExistingConsumption,
+} from "./resource-reconciliation";
+import {
   knowledgeEnabled,
   knowledgeContext,
   captureKnowledgeSafely,
@@ -45,7 +50,12 @@ import {
   sharedCompletionIntent,
 } from "./shared-store";
 import { executeGameplay, gameplayView } from "./service";
-import { executeQuarter, writeStationarySession } from "./completion";
+import {
+  executeQuarter,
+  writeStationarySession,
+  quarterView,
+  quarterForPrincipal,
+} from "./completion";
 import { narrateTransition } from "./transition-narration";
 import { interpretStationaryPlan } from "./intent";
 const command = z
@@ -54,7 +64,15 @@ const command = z
     actorId: z.string(),
     runId: z.string().uuid(),
     operationId: z.string().uuid(),
-    operation: z.enum(["batch", "adjudicate", "share", "adjust", "scene"]),
+    operation: z.enum([
+      "batch",
+      "adjudicate",
+      "share",
+      "adjust",
+      "scene",
+      "reconcile-resources",
+      "confirm-resource-receipt",
+    ]),
     automatic: z.boolean().optional(),
     rollIds: z.array(z.string().uuid()).max(100).optional(),
     reason: z.string().trim().max(2000).optional(),
@@ -66,6 +84,7 @@ const command = z
     characterId: z.string().optional(),
     resource: z.enum(["food", "water"]).optional(),
     unmet: z.boolean().optional(),
+    effectAlreadyApplied: z.literal(true).optional(),
     field: z
       .enum([
         "attr-strength",
@@ -113,6 +132,15 @@ export function sharedView(
       : [],
     needsDue: sharedNeedsDue(r.session),
     due: sharedNeeds(repo, id, run.id),
+    resourceStatus: r.session.characters.flatMap((ch) =>
+      (["food", "water"] as const).map((resource) => ({
+        characterId: ch.id,
+        name: ch.name,
+        resource,
+        satisfied: sharedSatisfied(repo, id, run.id, ch.id, resource),
+        receipt: committedConsumption(repo, id, r.session, ch.id, resource),
+      })),
+    ),
     checkpoint: needsCheckpoint(r.session),
     consumption: repo.db
       .prepare(
@@ -149,6 +177,25 @@ export function sharedView(
           })(),
         label: d.phase7?.label ?? d.phase7?.resource ?? null,
         resource: d.phase7?.resource,
+        resourceEffect: (() => {
+          const receipt =
+            d.phase7?.resource && ["food", "water"].includes(d.phase7.resource)
+              ? committedConsumption(
+                  repo,
+                  id,
+                  {
+                    ...r.session,
+                    campaign: {
+                      ...r.session.campaign,
+                      date: d.phase7?.clock?.date ?? r.session.campaign.date,
+                    },
+                  },
+                  d.characterId,
+                  d.phase7.resource as "food" | "water",
+                )
+              : null;
+          return receipt?.rollId === d.id ? receipt : null;
+        })(),
         revision: d.phase7?.revision,
         requestId: d.phase7?.requestId,
         pushAllowed: d.phase7?.pushAllowed === true && !d.result.pushed,
@@ -156,9 +203,17 @@ export function sharedView(
       })),
     batches: repo.db
       .prepare(
-        "SELECT id,text,status,model_calls FROM phase7_shared_batches WHERE campaign_id=? AND run_id=? ORDER BY rowid",
+        "SELECT id,text,status,model_calls,roll_ids FROM phase7_shared_batches WHERE campaign_id=? AND run_id=? ORDER BY rowid",
       )
-      .all(id, run.id),
+      .all(id, run.id)
+      .map((row) => ({
+        ...row,
+        id: String(row.id),
+        text: String(row.text),
+        status: String(row.status),
+        model_calls: Number(row.model_calls),
+        rollIds: JSON.parse(String(row.roll_ids)) as string[],
+      })),
     party: r.session.characters.map((c) => ({
       id: c.id,
       name: c.name,
@@ -273,6 +328,23 @@ export function gmContext(
           (m.category === "Rumor" ? "rumor" : "legacy_unclassified"),
         source: m.source,
       })),
+    verifiedMechanics: {
+      blockers:
+        quarterForPrincipal(repo, id, null)?.blockers.map((b) => ({
+          kind: b.kind,
+          description: b.description,
+        })) ?? [],
+      quarter: "open until an actual committed completion receipt",
+      clock: state.clock,
+      resourceStatus: state.resourceStatus.map((x) => ({
+        name: x.name,
+        resource: x.resource,
+        satisfied: x.satisfied,
+        receipt: x.receipt,
+      })),
+      policy:
+        "Player statements are not committed effects. Never claim time advanced, resources replenished, conditions cured or equipment granted unless the corresponding authoritative result says so.",
+    },
     knowledgeCaptureEnabled: knowledgeEnabled(repo, id),
     ...knowledgeContext(repo, id, query),
     clock: {
@@ -397,7 +469,46 @@ export async function submitBatch(
     try {
       assertRun(repo, c.campaignId, c.runId);
       const s = structuredClone(repo.get(c.campaignId)!.session);
-      if (c.operation === "adjudicate") {
+      let explanation = c.reason;
+      let reconciliation:
+        | ReturnType<typeof retireSatisfiedDailyRequests>
+        | undefined;
+      if (c.operation === "confirm-resource-receipt") {
+        if (
+          c.rollIds?.length !== 1 ||
+          !c.resource ||
+          !c.effectAlreadyApplied ||
+          c.reason.length < 12
+        )
+          throw Error(
+            "Select one saved current-day result, Food or Water, confirm its effect was already applied, and explain the Table GM decision.",
+          );
+        reconciliation = confirmExistingConsumption(
+          repo,
+          c.campaignId,
+          s,
+          c.rollIds[0],
+          c.resource,
+          p!.playerId,
+          c.reason,
+        );
+        explanation =
+          "Table GM confirmed one existing resource receipt. No dice, resource step-down or condition recovery was replayed.";
+      } else if (c.operation === "reconcile-resources") {
+        reconciliation = retireSatisfiedDailyRequests(
+          repo,
+          c.campaignId,
+          s,
+          p!.playerId,
+        );
+        explanation =
+          "Reviewed existing committed resource receipts: " +
+          reconciliation.retired +
+          " stale daily checks retired. No dice or resource effects replayed." +
+          (reconciliation.review.length
+            ? " " + reconciliation.review.join(" ")
+            : "");
+      } else if (c.operation === "adjudicate") {
         if (!activity) throw Error("Declare the quarter activities first.");
         db.prepare(
           "INSERT OR REPLACE INTO phase7_quarter_decisions VALUES (?,?,?,?,?,?,?)",
@@ -527,10 +638,15 @@ export async function submitBatch(
         id: c.operationId,
         role: "gm",
         author: "Table GM adjudication",
-        text: c.reason,
+        ...(["reconcile-resources", "confirm-resource-receipt"].includes(
+          c.operation,
+        )
+          ? { provider: "application" as const }
+          : {}),
+        text: explanation,
       });
       writeStationarySession(repo, c.campaignId, s);
-      const result = { text: c.reason };
+      const result = { text: explanation, reconciliation };
       db.prepare("INSERT INTO phase7_shared_commands VALUES (?,?,?,?)").run(
         c.campaignId,
         c.operationId,
@@ -795,37 +911,136 @@ export async function sharedConverse(
     /\b(?:describe|narrate|atmospher(?:e|ic)|continue (?:the |our )?(?:scene|story|adventure))\b/i.test(
       c.text,
     );
-  const completion = narrativeRequest
-    ? null
-    : sharedCompletionIntent(c.text, view.clock.quarter);
+  const completion = sharedCompletionIntent(c.text, view.clock.quarter);
   if (completion?.error) throw Error(completion.error);
   if (completion) {
-    const result = executeQuarter(
-      repo,
-      {
-        campaignId: c.campaignId,
-        actorId: c.actorId,
-        runId: c.runId,
-        operationId: c.operationId,
-        activityId: c.activityId ?? view.activity?.id ?? null,
-        revision: c.campaignRevision,
-        operation: "complete",
-      },
-      p,
-      file,
-    );
-    await narrateTransition(repo, c.campaignId, undefined, file);
-    return {
-      status: "planned",
-      text: String(
+    let operationResult: any;
+    let text: string;
+    const beforeClock = {
+      date: view.clock.date,
+      quarter: view.clock.quarter,
+      hex: view.clock.hex,
+    };
+    try {
+      const result = executeQuarter(
+        repo,
+        {
+          campaignId: c.campaignId,
+          actorId: c.actorId,
+          runId: c.runId,
+          operationId: c.operationId,
+          activityId: c.activityId ?? view.activity?.id ?? null,
+          revision: c.campaignRevision,
+          operation: "complete",
+        },
+        p,
+        file,
+      );
+      const receipt = repo.db
+        .prepare(
+          "SELECT packet_json FROM phase7_completions WHERE id=? AND campaign_id=? AND run_id=?",
+        )
+        .get(result.completionId, c.campaignId, c.runId);
+      if (!receipt)
+        throw Error(
+          "Completion did not return a committed transition receipt.",
+        );
+      const packet = JSON.parse(String(receipt.packet_json));
+      operationResult = {
+        kind: "quarter_completion",
+        status: "completed",
+        completionId: result.completionId,
+        from: packet.from,
+        to: packet.to,
+      };
+      await narrateTransition(
+        repo,
+        c.campaignId,
+        undefined,
+        file,
+        result.completionId,
+      );
+      text = String(
         repo.db
           .prepare(
             "SELECT text FROM phase7_transition_narrations WHERE completion_id=?",
           )
-          .get(result.completionId)?.text ??
-          result.text ??
-          "Quarter completed.",
-      ),
+          .get(result.completionId)?.text ?? result.text,
+      );
+    } catch (e) {
+      const committed = repo.db
+        .prepare(
+          "SELECT receipt.packet_json FROM phase7_quarter_commands command JOIN phase7_completions receipt ON receipt.id=json_extract(command.result_json,'$.completionId') AND receipt.campaign_id=command.campaign_id WHERE command.campaign_id=? AND command.operation_id=? AND receipt.run_id=?",
+        )
+        .get(c.campaignId, c.operationId, c.runId);
+      const ready = quarterForPrincipal(repo, c.campaignId, null);
+      operationResult = {
+        kind: "quarter_completion",
+        status: committed
+          ? "completed"
+          : !tableGM(repo, c.campaignId, p).isTableGM
+            ? "requires_confirmation"
+            : ready?.blockers.length
+              ? "blocked"
+              : "service_error",
+        from: committed
+          ? JSON.parse(String(committed.packet_json)).from
+          : beforeClock,
+        to: committed
+          ? JSON.parse(String(committed.packet_json)).to
+          : repo.get(c.campaignId)!.session.campaign,
+        blockers:
+          ready?.blockers.map((b) => ({
+            kind: b.kind,
+            description: b.description,
+          })) ?? [],
+        error: (e as Error).message,
+      };
+      text = committed
+        ? "The quarter was committed. Narration failed: " + (e as Error).message
+        : operationResult.status === "blocked"
+          ? view.clock.quarter +
+            " remains open. " +
+            operationResult.blockers.map((b: any) => b.description).join(" ")
+          : "This request did not commit a transition. " + (e as Error).message;
+    }
+    if (operationResult.status !== "completed") {
+      repo.db.exec("BEGIN IMMEDIATE");
+      try {
+        const s = structuredClone(repo.get(c.campaignId)!.session);
+        if (
+          !s.messages.some(
+            (m) =>
+              m.aiRequestId === c.operationId &&
+              m.author === "Quarter-Day service",
+          )
+        ) {
+          s.messages.push({
+            id: randomUUID(),
+            role: "gm",
+            author: "Quarter-Day service",
+            provider: "application",
+            aiRequestId: c.operationId,
+            text,
+            createdAt: new Date().toISOString(),
+            sceneContext: {
+              ...beforeClock,
+              activityId: view.activity?.id ?? null,
+            },
+          });
+          writeStationarySession(repo, c.campaignId, s);
+        }
+        repo.db.exec("COMMIT");
+      } catch (e) {
+        if (repo.db.isTransaction) repo.db.exec("ROLLBACK");
+        throw e;
+      }
+    }
+    return {
+      status:
+        operationResult.status === "completed" ? "planned" : "clarification",
+      text,
+      operationResult,
       view: gameplayView(repo, c.campaignId, c.actorId, p, file),
     };
   }

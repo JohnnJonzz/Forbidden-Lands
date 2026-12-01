@@ -15,7 +15,13 @@ export async function POST(request: Request) {
         c,
         gameplayPrincipal(request, c.campaignId, c.actorId),
       );
-    await narrateTransition(repo, c.campaignId);
+    await narrateTransition(
+      repo,
+      c.campaignId,
+      undefined,
+      undefined,
+      result.completionId,
+    );
     return Response.json(result);
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 409 });

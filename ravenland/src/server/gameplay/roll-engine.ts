@@ -848,6 +848,7 @@ export function executeRoll(
           (q) =>
             q.activityId === a.id &&
             q.characterId === c.actorId &&
+            !q.procedure.startsWith('daily-') &&
             (!q.gmOnly || tableGM(repo, c.campaignId, principal).isTableGM) &&
             ["awaiting_roll", "awaiting_mechanical_review"].includes(
               q.status,

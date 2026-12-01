@@ -43,10 +43,11 @@ export function DailyChronicle({
     setData(d);
     if (!dirty.current) {
       const shown =
-        d.saved &&
+        d.state.candidate ??
+        (d.saved &&
         (d.saved.knowledge?.revision ?? 1) !== (d.state.journalRevision ?? 1)
           ? d.saved
-          : (d.state.draft ?? d.saved);
+          : (d.state.draft ?? d.saved));
       setTitle(shown?.title ?? "A Day in the Ravenlands");
       setText(shown?.text ?? "");
     }
@@ -110,6 +111,13 @@ export function DailyChronicle({
       setBusy(false);
     }
   }
+  const shownSource = data?.state.candidate
+    ? data.state.candidateSource
+    : data?.saved &&
+        (data.saved.knowledge?.revision ?? 1) !==
+          (data.state.journalRevision ?? 1)
+      ? data.saved.knowledge?.chronicleSource
+      : data?.state.draftSource;
   const continueNow = () => {
     setOpen(false);
     onContinue?.();
@@ -151,6 +159,16 @@ export function DailyChronicle({
           )}
           {data && (
             <>
+              <p aria-label="Chronicle content provenance">
+                {shownSource?.origin === "openai"
+                  ? "AI provider generated draft"
+                  : shownSource?.origin === "controlled-provider"
+                    ? "Controlled-provider test draft — not live AI acceptance"
+                    : shownSource?.origin === "manual"
+                      ? "Manually entered draft"
+                      : "Manual/legacy origin not recorded — automatic generation unverified"}
+                {shownSource?.edited ? " · edited after generation" : ""}
+              </p>
               <p>
                 {data.dateLabel} ·{" "}
                 {data.state.location ||
@@ -160,17 +178,22 @@ export function DailyChronicle({
                 · {data.state.hex}
               </p>
               <p role="status">
-                {data.saved
-                  ? "Saved to Journal; the day may still be incomplete."
-                  : data.state.draft
-                    ? "Draft — not yet saved to Journal."
-                    : "No draft generated."}
+                {data.state.candidate
+                  ? "New provider draft — not yet saved. The previous account is preserved until Save."
+                  : data.saved
+                    ? "Saved to Journal; the day may still be incomplete."
+                    : data.state.draft
+                      ? "Draft — not yet saved to Journal."
+                      : "No draft generated."}
               </p>
               <button
                 disabled={busy || data.generating}
                 onClick={() => void act("generate")}
               >
-                {data.state.draft ? "Regenerate Draft" : "Generate Chronicle"}
+                {data.state.draftSource?.generationId ||
+                data.state.candidateSource
+                  ? "Regenerate Draft"
+                  : "Generate Chronicle"}
               </button>
               {data.generating && (
                 <p>
@@ -216,18 +239,26 @@ export function DailyChronicle({
               </label>
               <button
                 disabled={busy || !text.trim()}
-                onClick={() => void act("edit", { title, text })}
+                onClick={() =>
+                  void act("edit", {
+                    title,
+                    text,
+                    useCandidate: !!data.state.candidate,
+                  })
+                }
               >
                 Keep Edited Draft
               </button>
               <button
                 disabled={
                   busy ||
-                  !data.state.draft ||
-                  title !== data.state.draft.title ||
-                  text !== data.state.draft.text
+                  !(data.state.candidate ?? data.state.draft) ||
+                  title !== (data.state.candidate ?? data.state.draft)?.title ||
+                  text !== (data.state.candidate ?? data.state.draft)?.text
                 }
-                onClick={() => void act("save")}
+                onClick={() =>
+                  void act("save", { useCandidate: !!data.state.candidate })
+                }
               >
                 Save to Journal
               </button>

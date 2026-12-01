@@ -1,3 +1,4 @@
+import {chronicleProvenanceSchema} from "./chronicle-provenance";
 import { z } from "zod";
 import { memoryCategories, knowledgeKinds } from "./memory-taxonomy";
 export { knowledgeKinds } from "./memory-taxonomy";
@@ -67,6 +68,7 @@ export type KnowledgeCapture = z.infer<typeof captureSchema>;
 export const journalKnowledgeSchema = z
   .object({
     chronicle: z.literal("daily").optional(),
+    chronicleSource:chronicleProvenanceSchema.optional(),
     visibility: z.enum(["Party Known", "GM Only"]),
     review: z.enum(["unreviewed", "confirmed", "corrected", "archived"]),
     date: z.string().max(160),

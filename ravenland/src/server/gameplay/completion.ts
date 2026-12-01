@@ -2,6 +2,7 @@ import {
   sharedEnabled,
   sharedBaseline,
   sharedNeeds,
+  sharedSatisfied,
   needsCheckpoint,
   sharedNeedsDue,
 } from "./shared-store";
@@ -639,6 +640,7 @@ export function quarterView(repo: SqliteCampaignRepository, id: string) {
   if (sharedEnabled(repo, id) && a) {
     const accepted = decision(repo, a.id, "shared-adjudication");
     const meaningful = blockers.filter((b) => {
+      if(b.kind==='warmth'||b.kind==='fate')return true;
       if (
         b.kind === "encounter-disposition" ||
         b.kind === "daily-needs" ||
@@ -647,6 +649,7 @@ export function quarterView(repo: SqliteCampaignRepository, id: string) {
         return false;
       const request = all.find((q) => q.id === b.key);
       if (
+        request?.procedure === 'cold' ||
         request?.status === "awaiting_push_decision" ||
         request?.status === "awaiting_talent_decision"
       )
@@ -1082,6 +1085,7 @@ export function executeQuarter(
           }
           for (const ch of r.session.characters)
             for (const kind of ["food", "water"] as const) {
+              if(sharedEnabled(repo,r.id)&&sharedSatisfied(repo,r.id,testRun(repo,r.id)!.id,ch.id,kind))continue;
               if (
                 (kind === "food" &&
                   c.allocations.some((x) => x.characterId === ch.id)) ||

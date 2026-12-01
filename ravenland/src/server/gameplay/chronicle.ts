@@ -1,3 +1,4 @@
+import type { ChronicleProvenance } from "../../lib/chronicle-provenance";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SqliteCampaignRepository } from "../sqlite";
@@ -41,6 +42,9 @@ export type ChronicleState = {
     quarters: string[];
   };
   journalRevision?: number;
+  draftSource?: ChronicleProvenance;
+  candidateSource?: ChronicleProvenance;
+  candidateJournalRevision?: number;
 };
 const empty = (): ChronicleState => ({
   revision: 1,
@@ -134,7 +138,8 @@ export function chronicleSources(
     return ref &&
       match(ref.date) &&
       !/^Pending dice:/i.test(m.text) &&
-      m.provider !== "application"
+      m.provider !== "application" &&
+      m.provider !== "mock"
       ? [
           {
             id: m.id,
@@ -147,14 +152,43 @@ export function chronicleSources(
         ]
       : [];
   });
-  // Sample across the whole recorded day rather than allowing the final quarter to crowd out Morning.
-  const messages =
-    all.length <= 72
-      ? all
-      : Array.from(
-          { length: 72 },
-          (_, i) => all[Math.floor((i * (all.length - 1)) / 71)],
-        );
+  // Give every recorded quarter a fair share; a long Night cannot crowd out a short Evening.
+  const order = ["Morning", "Day", "Evening", "Night"];
+  const unique = [
+    ...new Map(
+      all.map((m) => [
+        m.role +
+          "|" +
+          m.author +
+          "|" +
+          m.quarter +
+          "|" +
+          m.text.replace(/\s+/g, " ").trim(),
+        m,
+      ]),
+    ).values(),
+  ];
+  const groups = order.map((q) => unique.filter((m) => m.quarter === q));
+  const quota = Math.floor(
+    72 / Math.max(1, groups.filter((g) => g.length).length),
+  );
+  const selected = new Set(
+    groups.flatMap((g) =>
+      g.length <= quota
+        ? g
+        : Array.from(
+            { length: quota },
+            (_, i) =>
+              g[Math.floor((i * (g.length - 1)) / Math.max(1, quota - 1))],
+          ),
+    ),
+  );
+  for (const m of unique) if (selected.size < 72) selected.add(m);
+  const messages = [...selected].sort(
+    (a, b) =>
+      order.indexOf(a.quarter) - order.indexOf(b.quarter) ||
+      unique.indexOf(a) - unique.indexOf(b),
+  );
   const journal = publicJournal(s)
     .filter(
       (j) => !j.knowledge?.chronicle && j.knowledge && match(j.knowledge.date),
@@ -168,15 +202,16 @@ export function chronicleSources(
     }));
   const completions = repo.db
     .prepare(
-      "SELECT id,packet_json FROM phase7_completions WHERE campaign_id=?",
+      "SELECT id,packet_json FROM phase7_completions WHERE campaign_id=? AND run_id=?",
     )
-    .all(id)
+    .all(id, testRun(repo, id)!.id)
     .flatMap((r) => {
       const packet = JSON.parse(String(r.packet_json));
       return match(packet.from?.date)
         ? [
             {
               id: String(r.id),
+              activityId: packet.activityId,
               from: packet.from,
               to: packet.to,
               location: packet.location,
@@ -225,6 +260,63 @@ export function chronicleSources(
       endingHex: d.endingHex,
       narrative: d.narrative.slice(0, 1200),
     }));
+  const currentId = repo.db
+    .prepare(
+      "SELECT current_activity_id FROM phase7_campaigns WHERE campaign_id=?",
+    )
+    .get(id)?.current_activity_id;
+  const completedActivities = new Set(completions.map((c) => c.activityId));
+  const activities = repo.db
+    .prepare("SELECT id,state_json FROM phase7_activities WHERE campaign_id=?")
+    .all(id)
+    .map((row) => ({
+      id: String(row.id),
+      state: JSON.parse(String(row.state_json)),
+    }))
+    .filter(
+      (a) =>
+        match(a.state.clockRef?.date) &&
+        (a.id === currentId || completedActivities.has(a.id)),
+    )
+    .slice(-4)
+    .map((a) => ({
+      id: a.id,
+      clock: a.state.clockRef,
+      committed: completedActivities.has(a.id),
+      assignments: a.state.assignments.map((x: any) => ({
+        characterId: x.characterId,
+        characterName: s.characters.find((ch) => ch.id === x.characterId)?.name,
+        activity: x.activity,
+      })),
+      status: completedActivities.has(a.id)
+        ? "completed by authoritative receipt"
+        : "current declared activities; not a completed quarter",
+    }));
+  const resourceEffects = repo.db
+    .prepare(
+      "SELECT character_id,resource,receipt_id,date,details FROM phase7_shared_consumption WHERE campaign_id=? AND run_id=?",
+    )
+    .all(id, testRun(repo, id)!.id)
+    .filter((row) => match(String(row.date)))
+    .map((row) => {
+      const detail = JSON.parse(String(row.details));
+      return {
+        characterId: String(row.character_id),
+        characterName: s.characters.find((ch) => ch.id === row.character_id)
+          ?.name,
+        resource: String(row.resource),
+        date: normalized(repo, id, String(row.date)),
+        receiptId: String(row.receipt_id),
+        status: detail.status,
+        before: detail.before ?? null,
+        after: detail.after ?? null,
+        source:
+          detail.source ??
+          (detail.before && detail.after
+            ? "typed-resource-service"
+            : "recorded-needs-decision"),
+      };
+    });
   const memory = new SqliteMemoryRepository(repo),
     relevant = knowledgeContext(
       repo,
@@ -276,6 +368,7 @@ export function chronicleSources(
         ...messages.map((m) => m.quarter),
         ...journal.map((j) => j.knowledge?.quarter),
         ...completions.map((c) => c.from?.quarter),
+        ...activities.map((a) => a.clock.quarter),
         ...dayRecords.map((d) => d.quarter),
         ...movement.map((e) => e.from.quarter),
       ].filter(Boolean),
@@ -283,7 +376,54 @@ export function chronicleSources(
   ] as string[];
   return {
     selectedDate: normalized(repo, id, date),
+    dayCompletion: {
+      nightCommitted: completions.some((c) => c.from?.quarter === "Night"),
+      currentClock: {
+        date: s.campaign.date,
+        quarter: s.campaign.quarter,
+        hex: s.campaign.hex,
+      },
+      accountStatus: completions.some((c) => c.from?.quarter === "Night")
+        ? "recorded day includes a committed Night transition"
+        : "events recorded so far; Night completion is not established",
+    },
     messages,
+    activities,
+    resourceEffects,
+    currentConditions: match(s.campaign.date)
+      ? s.characters.map((ch) => ({
+          characterId: ch.id,
+          name: ch.name,
+          conditions: Object.fromEntries(
+            Object.entries(ch.sheet ?? {}).filter(([key]) =>
+              key.startsWith("cond-"),
+            ),
+          ),
+        }))
+      : undefined,
+    eventsByQuarter: order
+      .map((quarter) => ({
+        quarter,
+        messageIds: messages
+          .filter((m) => m.quarter === quarter)
+          .map((m) => m.id),
+        journalIds: journal
+          .filter((j) => j.knowledge?.quarter === quarter)
+          .map((j) => j.id),
+        activityIds: activities
+          .filter((a) => a.clock.quarter === quarter)
+          .map((a) => a.id),
+        completionIds: completions
+          .filter((c) => c.from.quarter === quarter)
+          .map((c) => c.id),
+      }))
+      .filter(
+        (q) =>
+          q.messageIds.length ||
+          q.journalIds.length ||
+          q.completionIds.length ||
+          q.activityIds.length,
+      ),
     journal,
     completions,
     movement,
@@ -304,6 +444,7 @@ export function chronicleSources(
       ...journal.map((j) => j.id),
       ...movement.map((e) => e.id),
       ...dayRecords.map((e) => e.id),
+      ...activities.map((a) => a.id),
     ],
     memoryIds: canon.map((m) => m.id),
     location: journal.at(-1)?.knowledge?.location ?? messages.at(-1)?.hex ?? "",
@@ -387,6 +528,7 @@ const commandSchema = z
     date: z.string().min(1).max(160),
     revision: z.number().int().positive(),
     operation: z.enum(["generate", "edit", "accept-replacement", "save"]),
+    useCandidate: z.boolean().optional(),
     title: z.string().trim().min(1).max(100).optional(),
     text: z.string().trim().min(1).max(12000).optional(),
   })
@@ -490,8 +632,12 @@ export async function executeChronicle(
       knowledgeCaptureEnabled: false,
       ...sources,
       policy:
-        'Write a Daily Chronicle ONLY for selectedDate, from the dated saved records. 150–350 words for an eventful day; shorter for a quiet or partial day. A graceful fantasy adventure account, not a transcript, dice log or checklist. Mention peaceful character details such as carving only if recorded. Do not invent absent quarters. Corrected/approved canon and authoritative mechanical records outrank event accounts; events outrank summaries and old prose. Preserve claims, beliefs and unresolved questions; rejected records are not facts. No new threats, magical properties, inventory grants or equipment abilities. Return JSON {text:"narrative account"}, no rolls or knowledge. This is a reviewable draft; do not claim the day has completed.',
+        'Write a Daily Chronicle ONLY for selectedDate, from the dated saved records. 150–350 words for an eventful day; shorter for a quiet or partial day. Cover all recorded quarters chronologically, using eventsByQuarter, not only the most recent watch. Prefer concrete camp difficulties, foraging, decisions, discoveries and peaceful character moments. A graceful fantasy adventure account, not a transcript, dice log or checklist. Mention peaceful character details such as carving only if recorded. Do not invent absent quarters. Corrected/approved canon and authoritative mechanical records outrank event accounts; events outrank summaries and old prose. Preserve claims, beliefs and unresolved questions; rejected records are not facts. No new threats, magical properties, inventory grants or equipment abilities. Return JSON {text:"narrative account"}, no rolls or knowledge. This is a reviewable account of events recorded so far. Never claim Night or a condition recovery completed unless an authoritative completion receipt proves it. Do not repeat unsupported mechanical-success claims from old dialogue or generic closing questions.',
     };
+    const observedJournalRevision = state.journalId
+      ? (repo.get(id)!.session.journal.find((j) => j.id === state.journalId)
+          ?.knowledge?.revision ?? 1)
+      : undefined;
     const generated = await runSharedGM(context, c.operationId, narrator);
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -526,6 +672,19 @@ export async function executeChronicle(
           title: "A Day in the Ravenlands",
           text: generated.reply!.text,
         };
+        const provenance: ChronicleProvenance = {
+          origin:
+            generated.diagnostics.provider === "controlled" ||
+            process.env.RAVENLAND_CONTROLLED_PROVIDER === "1"
+              ? "controlled-provider"
+              : "openai",
+          edited: false,
+          generationId: c.operationId,
+          providerRequestId: generated.diagnostics.providerRequestId,
+          generatedTextHash: digest(draft.text),
+          currentTextHash: digest(draft.text),
+          contextHash: digest(context),
+        };
         const metadata = {
           sourceIds: sources.sourceIds,
           memoryIds: sources.memoryIds,
@@ -535,9 +694,14 @@ export async function executeChronicle(
         };
         if (latest.draft) {
           latest.candidate = draft;
+          latest.candidateSource = provenance;
+          latest.candidateJournalRevision = observedJournalRevision;
           latest.candidateSources = metadata;
         } else {
           latest.draft = draft;
+          latest.draftSource = provenance;
+          if (observedJournalRevision !== undefined)
+            latest.journalRevision = observedJournalRevision;
           Object.assign(latest, metadata);
         }
         latest.revision++;
@@ -545,6 +709,7 @@ export async function executeChronicle(
         result = {
           status: latest.candidate ? "replacement_pending" : "draft",
           diagnostics: generated.diagnostics,
+          provenance,
         };
       }
       db.prepare(
@@ -581,20 +746,33 @@ export async function executeChronicle(
     if (latest.revision !== c.revision)
       throw Error("Chronicle changed. Reload before editing.");
     const before = structuredClone(latest);
-    if (c.operation === "accept-replacement") {
+    if (c.operation === "accept-replacement" || c.useCandidate) {
       if (!latest.candidate) throw Error("No replacement draft.");
       latest.draft = latest.candidate;
+      latest.draftSource = latest.candidateSource;
+      latest.journalRevision =
+        latest.candidateJournalRevision ?? latest.journalRevision;
+      delete latest.candidateJournalRevision;
       latest.candidate = null;
+      delete latest.candidateSource;
       Object.assign(latest, latest.candidateSources ?? {});
       delete latest.candidateSources;
-    } else if (c.operation === "edit") {
+    }
+    if (c.operation === "edit") {
       if (!c.text || !c.title) throw Error("Title and text required.");
       latest.draft = { title: c.title, text: c.text };
+      latest.draftSource = latest.draftSource
+        ? {
+            ...latest.draftSource,
+            currentTextHash: digest(c.text),
+            edited: latest.draftSource.generatedTextHash !== digest(c.text),
+          }
+        : { origin: "manual", edited: false, currentTextHash: digest(c.text) };
       if (latest.journalId)
         latest.journalRevision =
           repo.get(id)!.session.journal.find((j) => j.id === latest.journalId)
             ?.knowledge?.revision ?? 1;
-    } else {
+    } else if (c.operation === "save") {
       if (!latest.draft) throw Error("Generate or edit a draft before saving.");
       const s = structuredClone(repo.get(id)!.session),
         old = latest.journalId
@@ -615,13 +793,21 @@ export async function executeChronicle(
         );
       if (
         old &&
-        digest({ title: old.title, text: old.text }) !== digest(latest.draft)
+        (digest({ title: old.title, text: old.text }) !==
+          digest(latest.draft) ||
+          digest(old.knowledge?.chronicleSource ?? null) !==
+            digest(latest.draftSource ?? null))
       ) {
         old.title = latest.draft.title;
         old.text = latest.draft.text;
         old.knowledge = {
           ...old.knowledge!,
           review: "corrected",
+          chronicleSource: latest.draftSource ?? {
+            origin: "legacy-unknown",
+            edited: false,
+            currentTextHash: digest(latest.draft.text),
+          },
           revision: old.knowledge!.revision + 1,
         };
         latest.journalRevision = old.knowledge.revision;
@@ -635,6 +821,11 @@ export async function executeChronicle(
             text: latest.draft.text,
             knowledge: journalKnowledgeSchema.parse({
               chronicle: "daily",
+              chronicleSource: latest.draftSource ?? {
+                origin: "legacy-unknown",
+                edited: false,
+                currentTextHash: digest(latest.draft.text),
+              },
               visibility: "Party Known",
               review: "confirmed",
               date,
