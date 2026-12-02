@@ -72,7 +72,7 @@ export async function backupCampaign(input: {
       const path = join(dir, name);
       if (lstatSync(path).isDirectory()) digest(path);
       else
-        hashes[path.slice(output.length + 1)] = createHash("sha256")
+        hashes[path.slice(output.length + 1).split(sep).join("/")] = createHash("sha256")
           .update(readFileSync(path))
           .digest("hex");
     }

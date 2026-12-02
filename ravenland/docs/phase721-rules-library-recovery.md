@@ -1,5 +1,7 @@
 # Phase 7.2.1 — Restore the Rules Library and AI retrieval
 
+For Windows “Assets changed since backup” failures immediately after a stopped backup, use the [backup validation hotfix and exact retry instructions](phase721-backup-validation-hotfix.md). Existing Windows backups are supported; do not edit their manifests.
+
 Branch: `feature/phase-7-narrative-gm`. Starting commit: `540d7906a3e8a8092ebee9a390717c767b8f7aee`. The Phase 6 archive remains `41a274aeb15e66aeb86c7eff3f4a8322084fa15d`.
 
 ## What Git history establishes

@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync, mkdirSync, utimesSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { FileSourcebookStorage } from "../src/server/sourcebooks/storage";
 import { execFileSync } from "node:child_process";
 import { recoveryFixture } from "./library-recovery-fixture";
 import {
@@ -468,4 +470,96 @@ test("future clean profiles retain curated library sections and metadata as inac
   } finally {
     f.close();
   }
+});
+
+test("an unchanged stopped backup with Windows hash paths imports without a false asset change", async () => {
+  const f = await recoveryFixture();
+  try {
+    mkdirSync(join(f.p.images, "nested images"));
+    writeFileSync(join(f.p.images, "nested images", "watch scene.png"), "unchanged nested image bytes");
+    writeFileSync(join(f.p.images, "existing-image.png"), "unchanged image bytes");
+    const oldLibrary = new SourcebookLibrary(f.old.repo, new FileSourcebookStorage(f.old.p.sourcebooks));
+    const targetLibrary = new SourcebookLibrary(f.repo, new FileSourcebookStorage(f.p.sourcebooks));
+    const {pdf} = createRequire(import.meta.url)("./fixtures/sourcebook-pdf.cjs");
+    const stream = (bytes: Buffer) => new ReadableStream<Uint8Array>({start(c){c.enqueue(bytes);c.close();}});
+    // Match the reported counts without inventing the user's unavailable books:
+    // one genuine original Handbook and two clearly synthetic indexed PDFs.
+    for (let n=1;n<=2;n++) {
+      const bytes=pdf([["Synthetic recovery PDF " + n, "Coppermoon backup acceptance reference " + n]]);
+      const doc=await oldLibrary.upload(f.old.id,{title:"Synthetic recovery PDF " + n,category:"Rules",visibility:"Public Rules"},"synthetic.pdf",stream(bytes));
+      await oldLibrary.index(f.old.id,doc.document.id);
+    }
+    const original=f.old.repo.db.prepare("SELECT * FROM source_documents WHERE title LIKE '%Handbook%'").get()!;
+    const reused=await targetLibrary.upload(f.id,{title:String(original.title),category:"Rules",visibility:"Public Rules"},"handbook.pdf",stream(readFileSync(join(f.old.p.sourcebooks,String(original.storage_key)))));
+    await targetLibrary.index(f.id,reused.document.id);
+    const store=new CompendiumStore(f.old.repo);
+    for(let n=0;n<24;n++) store.save(f.old.id,{title:"Synthetic recovery reference " + n,topic:"Other",documentType:"Official Rules Summary",visibility:"Player Visible",body:"# Coppermoon recovery reference\n\nSynthetic searchable acceptance entry " + n,sourceReference:"Synthetic test fixture",overrideScope:""});
+    const sandbox=f.repo.get(f.id)!.session;
+    sandbox.messages.push({id:randomUUID(),role:"player",author:"Existing player",text:"Preserve this saved conversation."});
+    sandbox.journal.push({id:randomUUID(),title:"Existing Journal",text:"Preserve this entry."});
+    f.repo.update(f.id,f.repo.get(f.id)!.revision,sandbox);
+    const plan = previewRecovery(f.options), before = structuredClone(f.repo.get(f.id));
+    assert.equal(plan.totals.import,28); assert.equal(plan.totals.reuse,1); assert.equal(plan.totals.unrecoverable,0);
+    const protectedRows=()=>Object.fromEntries(f.repo.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r=>String(r.name)).filter(name=>/^(campaigns|campaign_memories|memory_history|image_assets|campaign_images|shared_images|geography_hexes|geography_edges|phase7_.*)$/.test(name)).map(name=>[name,f.repo.db.prepare(`SELECT * FROM "${name}"`).all()]));
+    const protectedBefore=protectedRows();
+    const imageHash=fileHash(join(f.p.images,"existing-image.png"));
+    const backup=join(f.root,"Windows stopped backup with spaces");
+    const npm=process.platform === "win32" ? "npm.cmd" : "npm";
+    const run=(script:string,args:string[])=>execFileSync(npm,["run",script,"--",...args],{cwd:process.cwd(),encoding:"utf8"});
+    run("phase7:backup",["--directory",f.p.root,"--output",backup,"--quiesced"]);
+    const filename=join(backup,"backup-manifest.json");
+    const manifest = JSON.parse(readFileSync(filename, "utf8"));
+    // Exact key encoding emitted by the real backup writer on Windows.
+    assert.ok(Object.keys(manifest.hashes).every(key=>!key.includes("\\")));
+    manifest.hashes = Object.fromEntries(Object.entries(manifest.hashes).map(([key, value]) => [key.replaceAll("/", "\\"), value]));
+    // The pre-fix comparison sees zero saved images despite the intact backup.
+    assert.equal(Object.keys(manifest.hashes).filter(key=>key.startsWith("images/")).length,0);
+    assert.ok(Object.keys(manifest.hashes).some(key=>key.startsWith("images\\")));
+    writeFileSync(filename, JSON.stringify(manifest));
+    // Content checks must tolerate timestamp-only changes from copying/Windows.
+    utimesSync(join(f.p.images,"existing-image.png"),new Date(),new Date());
+    const planFile=join(f.root,"reviewed full plan.json"),reportFile=join(f.root,"full import.json");
+    writeFileSync(planFile,JSON.stringify(plan));
+    run("library:recovery",["import","--plan",planFile,"--confirm",plan.reviewHash,"--backup",backup,"--quiesced","--output",reportFile]);
+    assert.equal(JSON.parse(readFileSync(reportFile,"utf8")).records.length,29);
+    assert.deepEqual(f.repo.get(f.id), before);
+    assert.equal(fileHash(join(f.p.images,"existing-image.png")),imageHash);
+    assert.deepEqual(protectedRows(),protectedBefore);
+    const verified=verifyRecovery(f.p.root);
+    assert.equal(verified.pdfs.length,3); assert.equal(verified.curated.length,26);
+    for(const doc of verified.pdfs){assert.equal(doc.status,"Indexed");assert.equal(doc.asset!.valid,true);assert.equal(doc.fullTextIndex.missing,0);assert.ok(doc.fullTextIndex.searchable>0);}
+    for(const doc of verified.curated){assert.equal(doc.fullTextIndex.missing,0);assert.ok(doc.fullTextIndex.searchable>0);}
+    assert.ok(targetLibrary.search({campaignId:f.id,query:"Coppermoon"},"admin").length>0);
+    assert.equal((await importRecovery(plan, plan.reviewHash, backup)).replayed, true);
+    assert.equal(previewRecovery(f.options).totals.import,0);
+  } finally { f.close(); }
+});
+
+test("backup validation identifies changed, missing, added and corrupt assets and refuses unsafe manifest paths", async () => {
+  const f = await recoveryFixture();
+  try {
+    const asset=join(f.p.images,"retained.png"); writeFileSync(asset,"before");
+    const plan=previewRecovery(f.options), backup=await f.backup();
+    const filename=join(backup,"backup-manifest.json"), saved=readFileSync(filename,"utf8");
+    const before=structuredClone(f.repo.get(f.id)), expected=fileHash(asset);
+    writeFileSync(asset,"changed"); const actual=fileHash(asset);
+    await assert.rejects(importRecovery(plan,plan.reviewHash,backup),(e:Error)=>e.message.includes(asset)&&e.message.includes(expected)&&e.message.includes(actual));
+    unlinkSync(asset);
+    await assert.rejects(importRecovery(plan,plan.reviewHash,backup),(e:Error)=>e.message.includes(asset)&&e.message.includes(expected)&&e.message.includes("actual SHA-256 missing"));
+    writeFileSync(asset,"before"); const added=join(f.p.images,"unexpected.tmp");writeFileSync(added,"new transient bytes");
+    await assert.rejects(importRecovery(plan,plan.reviewHash,backup),(e:Error)=>e.message.includes(added)&&e.message.includes("not in backup")&&e.message.includes(fileHash(added)));
+    unlinkSync(added);
+    const backed=join(backup,"images","retained.png");writeFileSync(backed,"corrupt");
+    await assert.rejects(importRecovery(plan,plan.reviewHash,backup),(e:Error)=>e.message.includes(backed)&&e.message.includes(expected)&&e.message.includes(fileHash(backed)));
+    writeFileSync(backed,"before");
+    for(const unsafe of ["../outside","images/../outside","C:\\outside","/absolute","images//empty"]){
+      const manifest=JSON.parse(saved);manifest.hashes[unsafe]=expected;writeFileSync(filename,JSON.stringify(manifest));
+      await assert.rejects(importRecovery(plan,plan.reviewHash,backup),/Invalid or duplicate backup asset path/);
+    }
+    const duplicate=JSON.parse(saved);duplicate.hashes["images\\retained.png"]=expected;writeFileSync(filename,JSON.stringify(duplicate));
+    await assert.rejects(importRecovery(plan,plan.reviewHash,backup),/duplicate backup asset path/);
+    writeFileSync(filename,saved);
+    assert.deepEqual(f.repo.get(f.id),before);
+    await importRecovery(plan,plan.reviewHash,backup);
+  } finally {f.close();}
 });

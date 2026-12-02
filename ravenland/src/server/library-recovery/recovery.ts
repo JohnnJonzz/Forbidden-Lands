@@ -311,39 +311,68 @@ function verifyBackup(directory: string, backup: string) {
     throw Error(
       "Use a stopped, verified backup of this exact destination profile.",
     );
+  // Older Windows backups use native backslashes. Compare portable keys while
+  // retaining the original manifest and checking every saved file's bytes.
+  const hashes: Record<string, string> = Object.create(null);
   for (const [name, expected] of Object.entries(manifest.hashes)) {
-    const f = realpathSync(join(root, name));
-    if (!f.startsWith(root + sep) || fileHash(f) !== expected)
-      throw Error("Backup hash verification failed.");
+    const key = name.replaceAll("\\", "/");
+    if (
+      !key ||
+      key.split("/").some((part) => !part || part === "." || part === ".." || part.includes(":")) ||
+      Object.hasOwn(hashes, key)
+    )
+      throw Error(`Invalid or duplicate backup asset path: ${JSON.stringify(name)}.`);
+    if (typeof expected !== "string" || !/^[a-f0-9]{64}$/.test(expected))
+      throw Error(`Invalid backup SHA-256 for ${JSON.stringify(name)}.`);
+    hashes[key] = expected;
+    const requested = join(root, ...key.split("/"));
+    if (!existsSync(requested))
+      throw Error(`Backup asset mismatch: ${requested}; expected SHA-256 ${expected}; actual missing.`);
+    const f = realpathSync(requested);
+    if (
+      !f.startsWith(root + sep) ||
+      lstatSync(requested).isSymbolicLink() ||
+      !lstatSync(f).isFile()
+    )
+      throw Error(`Unsafe backup asset path: ${requested}; resolved ${f}.`);
+    const actual = fileHash(f);
+    if (actual !== expected)
+      throw Error(`Backup asset mismatch: ${f}; expected SHA-256 ${expected}; actual SHA-256 ${actual}.`);
   }
   for (const [label, path] of Object.entries({
     images: p.images,
     sourcebooks: p.sourcebooks,
     manifest: profileFile(p.root),
   })) {
-    if (manifest.sources?.[label] !== path)
-      throw Error(
-        "Backup must contain this profile manifest, images and sourcebooks.",
-      );
+    const source = manifest.sources?.[label];
+    if (
+      typeof source !== "string" ||
+      !existsSync(source) ||
+      realpathSync(source) !== realpathSync(path)
+    )
+      throw Error(`Backup source path mismatch for ${label}: expected ${path}; actual ${String(source)}.`);
     const current: Record<string, string> = {};
     function walk(f: string, key: string) {
-      if (lstatSync(f).isSymbolicLink())
-        throw Error("Current asset symlink is not supported.");
-      if (lstatSync(f).isDirectory())
+      const stat = lstatSync(f);
+      if (stat.isSymbolicLink())
+        throw Error(`Current asset symlink is not supported: ${f}.`);
+      if (stat.isDirectory())
         for (const n of readdirSync(f)) walk(join(f, n), key + "/" + n);
-      else current[key] = fileHash(f);
+      else if (stat.isFile()) current[key] = fileHash(f);
+      else throw Error(`Unsupported current asset type: ${f}.`);
     }
     walk(path, label);
     const saved = Object.fromEntries(
-      Object.entries(manifest.hashes).filter(
+      Object.entries(hashes).filter(
         ([k]) => k === label || k.startsWith(label + "/"),
       ),
     );
-    if (
-      hash(Object.entries(current).sort()) !==
-      hash(Object.entries(saved).sort())
-    )
-      throw Error("Assets changed since backup. Take a fresh stopped backup.");
+    for (const key of [...new Set([...Object.keys(current), ...Object.keys(saved)])].sort()) {
+      if (current[key] !== saved[key]) {
+        const assetPath = key === label ? path : join(path, ...key.slice(label.length + 1).split("/"));
+        throw Error(`Assets changed since backup: ${assetPath}; backup asset ${join(root, ...key.split("/"))}; expected SHA-256 ${saved[key] ?? "missing (not in backup)"}; actual SHA-256 ${current[key] ?? "missing"}. Import refused; inspect this difference with writers stopped.`);
+      }
+    }
   }
   const a = readDatabase(p.database),
     b = readDatabase(join(root, "campaign.sqlite"));
