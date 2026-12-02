@@ -1,6 +1,7 @@
 import { inspectPdfUploadHeaders } from "./lib/sourcebook-upload-limits";
 import { NextResponse, type NextRequest } from "next/server";
 import { authorizeMutationRequest } from "./server/mutation-authority";
+import { requireLibraryGM } from "./server/sourcebooks/authority";
 import { AIError, requireGM } from "./server/ai/config";
 export function proxy(request: NextRequest) {
   try {
@@ -14,7 +15,7 @@ export function proxy(request: NextRequest) {
         .trim()
         .toLowerCase() === "application/pdf"
     ) {
-      requireGM(request.headers.get("x-ravenland-gm-token"));
+      requireLibraryGM(request, request.nextUrl.searchParams.get("campaignId") ?? "");
       const size = inspectPdfUploadHeaders(request.headers);
       if (!size.ok)
         throw new AIError("pdf_upload_size", size.error, size.status);

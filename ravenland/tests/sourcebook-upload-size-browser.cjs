@@ -279,17 +279,13 @@ const { readProfile } = require("../src/server/gameplay/profile.ts"),
     await page
       .getByRole("button", { name: "Rules Library", exact: true })
       .click();
+    await page.getByRole("button",{name:"Manage documents and custom rules",exact:true}).click();
     const library = page.getByRole("region", {
       name: "Sourcebook Library",
       exact: true,
     });
-    await library
-      .getByLabel("Sourcebook administrator token", { exact: true })
-      .fill(token);
-    await library
-      .getByRole("button", { name: "Unlock Sourcebook Library", exact: true })
-      .click();
     await library.getByLabel("Sourcebook PDF", { exact: true }).waitFor();
+    assert.equal(await library.getByLabel("Sourcebook administrator token",{exact:true}).count(),0);
     assert.match(await library.innerText(), /Maximum 64 MB/);
     // Frontend oversize guard reports the failure without even sending an upload.
     const largeFile = path.join(folder, "too-large.pdf"),

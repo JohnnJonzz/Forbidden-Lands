@@ -7,7 +7,8 @@ import { ImageLibraryPanel } from "./image-library-panel";
 import { SharedPlayPanel } from "./shared-play-panel";
 import { GameplayQuarter } from "./gameplay-quarter";
 import { GameplayRolls } from "./gameplay-rolls";
-import { SourcebookLibraryPanel } from "./sourcebook-library";
+import {allowPanelClose} from "./rule-draft-guard";
+import { CampaignRulesLibrary } from "./campaign-rules-library";
 import { useEffect, useState, useRef } from "react";
 import {
   stationaryActivities,
@@ -340,7 +341,7 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                   key={t.name}
                   aria-label={t.name}
                   title={t.name}
-                  onClick={() => setPanel(t.name)}
+                  onClick={() => {if(allowPanelClose())setPanel(t.name);}}
                 >
                   <t.icon size={16} />
                   <span>{t.name}</span>
@@ -479,17 +480,7 @@ export function GameplayApp({ campaignId }: { campaignId: string }) {
                 />
               </section>
             ) : panel === "Rules Library" ? (
-              <section>
-                <h2>Rules Library</h2>
-                {view.isTableGM ? (
-                  <SourcebookLibraryPanel
-                    campaignId={campaignId}
-                    localGM={view.sharedPlay && view.isTableGM}
-                  />
-                ) : (
-                  <p>Private source administration requires Table GM access.</p>
-                )}
-              </section>
+              <CampaignRulesLibrary campaignId={campaignId} isTableGM={view.isTableGM}/>
             ) : panel === "Campaign Settings" ? (
               <section>
                 <h2>Campaign Settings</h2>

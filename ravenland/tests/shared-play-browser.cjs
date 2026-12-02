@@ -117,6 +117,7 @@ const { sharedFixture } = require("./shared-play-fixture.ts");
     await page
       .getByRole("button", { name: "Rules Library", exact: true })
       .click();
+    await page.getByRole("button",{name:"Manage documents and custom rules",exact:true}).click();
     await page.getByRole("heading", { name: "Uploaded documents" }).waitFor();
     assert.equal(
       await page
@@ -143,6 +144,7 @@ const { sharedFixture } = require("./shared-play-fixture.ts");
     await page
       .getByRole("button", { name: "Conversation", exact: true })
       .click();
+    await page.locator(".phase7-conversation").getByText("Show the selected campaign artwork: Existing camp scene",{exact:true}).first().waitFor();
     await page
       .getByLabel("Party declaration", { exact: true })
       .fill(

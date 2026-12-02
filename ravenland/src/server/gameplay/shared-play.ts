@@ -1,3 +1,4 @@
+import {sharedRules} from "../sourcebooks/shared-gm";
 import { simpleMode, rejectProcedural } from "./simple-mode";
 import {
   committedConsumption,
@@ -1173,8 +1174,10 @@ export async function sharedConverse(
     );
   let references: any[] = [];
   let retrievalStatus = "available";
+  let rules:ReturnType<typeof sharedRules>|undefined;
   try {
-    references = new SourcebookLibrary(repo)
+    rules=sharedRules(repo,c.campaignId,c.text,c.actorId,p);
+    references = rules.requested ? rules.references : new SourcebookLibrary(repo)
       .search(
         { campaignId: c.campaignId, query: c.text.slice(0, 300) },
         tableGM(repo, c.campaignId, p).isTableGM ? "admin" : "player",
@@ -1194,6 +1197,8 @@ export async function sharedConverse(
       input: c.text,
       references,
       retrievalStatus,
+      rulesPolicy:rules?.policy,
+      rulesCoverage:rules?.missing,
     },
     c.operationId,
     narrator,
@@ -1255,6 +1260,7 @@ export async function sharedConverse(
           input: c.text,
           requestedAt,
           requested,
+          rulesEvidence: rules ? {requested:rules.requested,citations:rules.citations,missing:rules.missing} : undefined,
           providerError: narrative.error,
           knowledgeCapture,
           providerDiagnostics: narrative.diagnostics,

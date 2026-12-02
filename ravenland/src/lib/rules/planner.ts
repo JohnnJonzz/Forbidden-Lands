@@ -79,6 +79,7 @@ export function planRetrieval(action:string,kind='chat',actorName?:string):Retri
   for(const t of topics)requirements.push(req(t,mechanicalTopics[t].label,mechanicalTopics[t].terms,[mechanicalTopics[t].label,...mechanicalTopics[t].terms.split(' ')],[mechanicalTopics[t].terms.split(' ')],'governing',t));
   if(!requirements.length)requirements.push(req('generic','Governing action or rule',action.slice(0,350),action.match(/\b(?:climb\w*|repair\w*|craft\w*|trade)\b/gi)??['rule'],[['roll','check','test','skill','procedure']],'governing'));
  }
+ if(intent!=='general_conversation'&&/\bcold\b/i.test(action)&&/recover|warm|condition/i.test(action))requirements.unshift(req('cold-recovery','Cold recovery and warmth','cold warm recover regain strength agility',['Cold'],[['warm'],['recover','regain']],'governing','conditions'));
  if(narration)requirements.push(req('site','Current party-known site description','',[],[],'governing'));
  const characterDataNeeded=declared||/\b(?:my|our|this character)\b/i.test(action),campaignContext=profile==='adventure_sites'||modes.includes('adventure_narration')?['current location','party-known discoveries','approved campaign modifications','established room/NPC/event state','journal']:profile==='journeying'?['clock','terrain','weather','quarter-day assignments']:declared?['current situation','conditions']:[];
  const preference=sourceRequest(action);

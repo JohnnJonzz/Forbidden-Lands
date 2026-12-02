@@ -210,6 +210,34 @@ export async function createCleanCampaign(
             .all(row.id),
         );
       }
+      // Preserve the recovered Rules Library too; campaign memory stays empty.
+      const curated = old.db
+        .prepare(
+          "SELECT d.* FROM curated_rules d WHERE d.campaign_id=? OR EXISTS(SELECT 1 FROM campaign_curated_rules l WHERE l.document_id=d.id AND l.campaign_id=?)",
+        )
+        .all(source.campaignId, source.campaignId);
+      for (const row of curated) {
+        copy("curated_rules", [{ ...row, campaign_id: p.campaignId }]);
+        copy(
+          "curated_rule_sections",
+          old.db
+            .prepare("SELECT * FROM curated_rule_sections WHERE document_id=?")
+            .all(row.id),
+        );
+        if (row.document_type === "House Rule")
+          repo.db
+            .prepare("INSERT INTO campaign_curated_rules VALUES (?,?,0)")
+            .run(p.campaignId, row.id);
+      }
+      for (const row of docs)
+        if (
+          old.db
+            .prepare("SELECT 1 FROM shared_sourcebooks WHERE document_id=?")
+            .get(row.id)
+        )
+          repo.db
+            .prepare("INSERT OR IGNORE INTO shared_sourcebooks VALUES (?)")
+            .run(row.id);
       const images = old.db
         .prepare("SELECT * FROM campaign_images WHERE campaign_id=?")
         .all(source.campaignId);
@@ -296,6 +324,9 @@ export async function createCleanCampaign(
           ? "Verified checkpoint inventory retained."
           : "Unverified equipment omitted; synthetic Food/Water D8, arrows/torches None, coins default zero, willpower zero.",
         sourceDocuments: docs.length,
+        curatedDocuments: curated.length,
+        houseRules:
+          "Preserved as inactive references in the clean campaign until explicitly approved.",
         images: images.length,
         backup: resolve(backup),
         ownership: grants.length

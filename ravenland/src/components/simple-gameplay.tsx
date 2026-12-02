@@ -7,7 +7,8 @@ import { Sidebar } from "./sidebar";
 import { HexMap } from "./hex-map";
 import { CampaignKnowledge } from "./campaign-knowledge";
 import { DailyChronicle } from "./daily-chronicle";
-import { SourcebookLibraryPanel } from "./sourcebook-library";
+import {allowPanelClose} from "./rule-draft-guard";
+import { CampaignRulesLibrary } from "./campaign-rules-library";
 import { ImageLibraryPanel } from "./image-library-panel";
 import {
   MessageSquare,
@@ -174,7 +175,7 @@ export function SimpleGameplay({
                   key={t}
                   aria-label={t}
                   title={t}
-                  onClick={() => setPanel(t)}
+                  onClick={() => {if(allowPanelClose())setPanel(t);}}
                 >
                   {(() => {
                     const Icon = icons[t];
@@ -374,9 +375,9 @@ export function SimpleGameplay({
                 />
               </>
             ) : panel === "Rules Library" ? (
-              <SourcebookLibraryPanel
+              <CampaignRulesLibrary
                 campaignId={view.campaignId}
-                localGM={view.isTableGM}
+                isTableGM={view.isTableGM}
               />
             ) : panel === "Image Library" ? (
               <ImageLibraryPanel

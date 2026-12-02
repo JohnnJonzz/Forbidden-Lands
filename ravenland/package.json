@@ -126,7 +126,7 @@
     "test:gameplay-interface:security-browser": "node --import tsx tests/gameplay-interface-security-browser.cjs",
     "test:gameplay-completion": "tsx --test tests/stationary-completion.integration.ts",
     "test:gameplay-completion:browser": "node --import tsx tests/stationary-completion-browser.cjs",
-    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts tests/shared-play.integration.ts tests/gm-foundation.integration.ts tests/shared-narration.integration.ts tests/campaign-knowledge.integration.ts tests/daily-chronicle.integration.ts tests/gameplay-integrity.integration.ts tests/chronicle-generation.integration.ts tests/simple-gameplay.integration.ts",
+    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts tests/shared-play.integration.ts tests/gm-foundation.integration.ts tests/shared-narration.integration.ts tests/campaign-knowledge.integration.ts tests/daily-chronicle.integration.ts tests/gameplay-integrity.integration.ts tests/chronicle-generation.integration.ts tests/simple-gameplay.integration.ts tests/library-recovery.integration.ts",
     "test:cold-followups": "tsx --test tests/cold-followups.integration.ts",
     "test:cold-followups:browser": "node --import tsx tests/cold-followups-browser.cjs",
     "phase7:shared-play": "tsx scripts/phase7-shared-play.ts",
@@ -157,7 +157,11 @@
     "phase7:clean": "tsx scripts/phase7-clean.ts",
     "test:simple-gameplay": "tsx --test tests/simple-gameplay.integration.ts",
     "test:simple-gameplay:browser": "node --import tsx tests/simple-gameplay-browser.cjs",
-    "pretest:simple-gameplay:browser": "node scripts/generate-sheet.mjs"
+    "pretest:simple-gameplay:browser": "node scripts/generate-sheet.mjs",
+    "library:recovery": "tsx scripts/library-recovery.ts",
+    "test:library-recovery": "tsx --test tests/library-recovery.integration.ts",
+    "test:library-recovery:browser": "node --import tsx tests/library-recovery-browser.cjs",
+    "pretest:library-recovery:browser": "node scripts/generate-sheet.mjs"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
