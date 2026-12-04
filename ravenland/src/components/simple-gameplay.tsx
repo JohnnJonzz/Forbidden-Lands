@@ -84,7 +84,10 @@ export function SimpleGameplay({
         throw Error(d.error ?? "Request failed.");
       }
       pending.current = null;
-      if (d.providerError) throw Error(d.providerError.message);
+      if (d.providerError) {
+        if (d.worldTransition) pending.current = request;
+        throw Error(d.providerError.message);
+      }
       if (path.endsWith("/conversation")) setText("");
       await onChanged();
     } catch (e) {

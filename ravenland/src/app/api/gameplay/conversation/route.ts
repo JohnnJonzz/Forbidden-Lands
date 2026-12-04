@@ -1,3 +1,4 @@
+import { AIError } from "@/server/ai/config";
 import { getGameplayRepository } from "@/server/gameplay/runtime";
 import { gameplayPrincipal } from "@/server/character-access";
 import { mutationDenial } from "@/server/mutation-authority";
@@ -16,6 +17,6 @@ export async function POST(request: Request) {
       ),
     );
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 409 });
+    return Response.json({ error: (e as Error).message }, { status: e instanceof AIError ? e.status : 409 });
   }
 }

@@ -1,3 +1,4 @@
+import { initializeWorld, worldContext } from "./world-initialization";
 import {sharedRules} from "../sourcebooks/shared-gm";
 import { simpleMode, rejectProcedural } from "./simple-mode";
 import {
@@ -301,6 +302,7 @@ export function gmContext(
     ...compact,
     ...(simpleMode(repo,id) ? {due:[],needsDue:false,assignments:[],checkpoint:undefined} : {}),
     simpleMode: simpleMode(repo,id),
+    ...(simpleMode(repo,id) ? {worldState:worldContext(repo,id,query)} : {}),
     availableImages: simpleMode(repo,id) ? repo.db.prepare("SELECT image_id AS id,name,category FROM campaign_images WHERE campaign_id=? AND category IN ('Terrain','Location','Scene') LIMIT 30").all(id) : undefined,
     mapContext: simpleMode(repo,id) ? (()=>{const row=repo.db.prepare('SELECT public_data FROM geography_hexes WHERE coordinate=?').get(state.clock.hex);return {current:row?JSON.parse(String(row.public_data)):null,adjacent:repo.db.prepare('SELECT to_hex FROM geography_edges WHERE from_hex=?').all(state.clock.hex)};})() : undefined,
     conversation: repo
@@ -1129,6 +1131,7 @@ export async function sharedConverse(
           pending: reply.pending,
           providerError: reply.providerError,
           providerDiagnostics: reply.providerDiagnostics,
+          worldTransition: reply.worldTransition,
         };
       },
       file,
@@ -1138,7 +1141,6 @@ export async function sharedConverse(
       view: gameplayView(repo, c.campaignId, c.actorId, p, file),
     };
   }
-  const state = sharedView(repo, c.campaignId, c.actorId, p)!;
   const old = repo.db
     .prepare(
       "SELECT * FROM phase7_shared_batches WHERE id=? AND campaign_id=? AND run_id=?",
@@ -1157,6 +1159,9 @@ export async function sharedConverse(
         "The GM reply is already processing; inspect saved conversation.",
       view: gameplayView(repo, c.campaignId, c.actorId, p, file),
     };
+
+  const worldTransition = simple ? initializeWorld(repo,c,p,file) : null;
+  const state = sharedView(repo, c.campaignId, c.actorId, p)!;
 
   repo.db
     .prepare("INSERT INTO phase7_shared_batches VALUES (?,?,?,?,?,?,?,?,?,?)")
@@ -1199,11 +1204,13 @@ export async function sharedConverse(
       retrievalStatus,
       rulesPolicy:rules?.policy,
       rulesCoverage:rules?.missing,
+      worldTransition,
     },
     c.operationId,
     narrator,
   );
-  const text = narrative.reply?.text ?? narrative.error!.message;
+  const text = narrative.reply?.text ?? (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
+  const providerError = narrative.error && worldTransition ? {...narrative.error,message:text} : narrative.error;
   const requested = (narrative.reply?.rolls ?? []).filter((x) =>
     state.party.some((c) => c.id === x.characterId),
   );
@@ -1260,8 +1267,9 @@ export async function sharedConverse(
           input: c.text,
           requestedAt,
           requested,
+          worldTransition,
           rulesEvidence: rules ? {requested:rules.requested,citations:rules.citations,missing:rules.missing} : undefined,
-          providerError: narrative.error,
+          providerError,
           knowledgeCapture,
           providerDiagnostics: narrative.diagnostics,
         }),
@@ -1275,8 +1283,9 @@ export async function sharedConverse(
   }
   return {
     status: narrative.error ? "provider_error" : "planned",
-    providerError: narrative.error,
+    providerError,
     providerDiagnostics: narrative.diagnostics,
+    worldTransition,
     text,
     view: gameplayView(repo, c.campaignId, c.actorId, p, file),
   };

@@ -288,3 +288,16 @@ export function assertCurrentGMTurn() {
   if (row?.status !== "processing" || Number(row.lease_until) < Date.now())
     throw Error("This GM response expired. Saved dice remain unchanged.");
 }
+
+// A world action may change its own scene only inside the same owning turn's
+// validated transaction. This does not relax stale-scene checks for other writes.
+export function synchronizeOwnedWorldScene(repo: SqliteCampaignRepository, id: string, operationId: string) {
+  const lane = gmLane.getStore();
+  if (!repo.db.isTransaction) throw Error('World scene synchronization requires a transaction.');
+  if (!lane) return; // service-level tests and explicit application-owned callers
+  if (lane.repo !== repo || lane.id !== id || lane.turnId !== operationId)
+    throw Error('World action does not own the current GM turn.');
+  const changed = repo.db.prepare("UPDATE phase7_gm_turns SET scene_json=?,updated_at=? WHERE id=? AND campaign_id=? AND status='processing' AND lease_until>?")
+    .run(JSON.stringify(scene(repo, id)), new Date().toISOString(), operationId, id, Date.now());
+  if (!changed.changes) throw Error('The GM turn expired before world placement. No placement was committed.');
+}
