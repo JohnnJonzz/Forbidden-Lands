@@ -161,7 +161,9 @@
     "library:recovery": "tsx scripts/library-recovery.ts",
     "test:library-recovery": "tsx --test tests/library-recovery.integration.ts",
     "test:library-recovery:browser": "node --import tsx tests/library-recovery-browser.cjs",
-    "pretest:library-recovery:browser": "node scripts/generate-sheet.mjs"
+    "pretest:library-recovery:browser": "node scripts/generate-sheet.mjs",
+    "test:portrait-phase72:browser": "node --import tsx tests/portrait-phase72-browser.cjs",
+    "pretest:portrait-phase72:browser": "node scripts/generate-sheet.mjs"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

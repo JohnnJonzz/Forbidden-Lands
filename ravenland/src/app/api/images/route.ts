@@ -1,5 +1,8 @@
 import {mutationDenial} from '@/server/mutation-authority';
 import {z} from 'zod';
+import {isTrustedLocalRequest} from '@/server/local-play';
+import {requireLibraryGM} from '@/server/sourcebooks/authority';
+import {AIError} from '@/server/ai/config';
 import {imageCategories} from '@/lib/images';
 import {NextResponse} from 'next/server';
 import {ImageLibrary,maxImageBytes} from '@/server/images/library';
@@ -12,7 +15,9 @@ export async function POST(request:Request){const denied=mutationDenial(request)
  const reader=request.body?.getReader();if(!reader)throw new Error('Empty upload');const chunks:Uint8Array[]=[];let size=0;for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw new Error('Image upload exceeds 8 MB')}chunks.push(value)}
  const data=await new Request(request.url,{method:'POST',headers:{'Content-Type':request.headers.get('content-type')!},body:Buffer.concat(chunks)}).formData(),file=data.get('file');if(!(file instanceof File))throw new Error('Choose an image');
  const category=z.enum(imageCategories).parse(data.get('category')??'Player Character');
- const image=await new ImageLibrary().upload(String(data.get('campaignId')??''),{bytes:Buffer.from(await file.arrayBuffer()),type:file.type,name:String(data.get('name')??file.name)},category);return NextResponse.json({image},{status:201});
- }catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Image upload failed'},{status:400})}}
+ const campaignId=String(data.get('campaignId')??'');
+ if(!isTrustedLocalRequest(request))requireLibraryGM(request,campaignId);
+ const image=await new ImageLibrary().upload(campaignId,{bytes:Buffer.from(await file.arrayBuffer()),type:file.type,name:String(data.get('name')??file.name)},category);return NextResponse.json({image},{status:201});
+ }catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Image upload failed'},{status:e instanceof AIError?e.status:400})}}
 
-export async function PATCH(request:Request){const denied=mutationDenial(request);if(denied)return denied;try{const origin=request.headers.get('origin');if(origin&&new URL(origin).host!==request.headers.get('host'))throw new Error('Origin mismatch');const body=await request.text();if(body.length>4096)throw new Error('Invalid image metadata');return NextResponse.json({image:new ImageLibrary().updateCategory(JSON.parse(body))})}catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Category update failed'},{status:400})}}
+export async function PATCH(request:Request){const denied=mutationDenial(request);if(denied)return denied;try{const origin=request.headers.get('origin');if(origin&&new URL(origin).host!==request.headers.get('host'))throw new Error('Origin mismatch');const body=await request.text();if(body.length>4096)throw new Error('Invalid image metadata');const input=JSON.parse(body);if(!isTrustedLocalRequest(request))requireLibraryGM(request,input.campaignId);return NextResponse.json({image:new ImageLibrary().updateCategory(input)})}catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Category update failed'},{status:e instanceof AIError?e.status:400})}}

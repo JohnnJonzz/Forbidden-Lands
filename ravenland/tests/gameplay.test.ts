@@ -394,7 +394,7 @@ test("profile launcher boundary blocks legacy mutations even for trusted local r
         authorizeMutationRequest(
           new Request("http://localhost/api/environment", { method: "POST" }),
         ),
-      /planning and character/,
+      /character editing, including portraits/,
     );
   } finally {
     if (old === undefined) delete process.env.RAVENLAND_PHASE7_PROFILE;

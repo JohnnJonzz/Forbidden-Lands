@@ -25,5 +25,41 @@ export class ImageLibrary {
  }
  updateCategory(raw:unknown){const c=z.object({campaignId:campaignIdSchema,imageId:imageIdSchema,category:z.enum(imageCategories),expectedCategory:z.enum(imageCategories)}).strict().parse(raw);this.campaign(c.campaignId);const result=this.repo.db.prepare('UPDATE campaign_images SET category=? WHERE campaign_id=? AND image_id=? AND category=?').run(c.category,c.campaignId,c.imageId,c.expectedCategory);const image=this.list(c.campaignId).find(i=>i.id===c.imageId);if(!image)throw new Error('Image not found in this campaign');if(!result.changes&&image.category!==c.category)throw new Error('Category changed in another window. Reload the library before editing.');return image}
  async read(campaignId:string,id:string,thumbnail:boolean){this.campaign(campaignId);imageIdSchema.parse(id);if(!this.repo.db.prepare('SELECT 1 FROM campaign_images WHERE campaign_id=? AND image_id=?').get(campaignId,id))throw new Error('Image not found in this campaign');return this.storage.read(id+(thumbnail?'.thumb.webp':'.webp'))}
- assign(raw:unknown){const input=z.object({campaignId:campaignIdSchema,characterId:z.string().min(1).max(100),imageId:imageIdSchema.nullable(),expectedImageId:imageIdSchema.nullable()}).strict().parse(raw);this.campaign(input.campaignId);this.repo.db.exec('BEGIN IMMEDIATE');try{const record=this.repo.get(input.campaignId)!;const character=record.session.characters.find(c=>c.id===input.characterId);if(!character)throw new Error('Character not found');/* Future character ownership check belongs here. */if((character.portraitId??null)!==input.expectedImageId&&(character.portraitId??null)!==input.imageId)throw new Error('Portrait changed in another window. Reopen the portrait selector before replacing it.');if(input.imageId&&!this.repo.db.prepare('SELECT 1 FROM campaign_images WHERE campaign_id=? AND image_id=?').get(input.campaignId,input.imageId))throw new Error('Choose an image from this campaign library');character.portraitId=input.imageId;const updated=this.repo.update(record.id,record.revision,record.session);this.repo.db.exec('COMMIT');return updated}catch(e){this.repo.db.exec('ROLLBACK');throw e}}
+ assign(raw: unknown) {
+  const input = z.object({
+   campaignId: campaignIdSchema,
+   characterId: z.string().min(1).max(100),
+   imageId: imageIdSchema.nullable(),
+   expectedImageId: imageIdSchema.nullable(),
+  }).strict().parse(raw);
+  this.campaign(input.campaignId);
+  // Request authorization is enforced by /api/portraits before this transaction.
+  this.repo.db.exec('BEGIN IMMEDIATE');
+  try {
+   const record = this.repo.get(input.campaignId)!;
+   const index = record.session.characters.findIndex(c => c.id === input.characterId);
+   const character = record.session.characters[index];
+   if (!character) throw new Error('Character not found');
+   if ((character.portraitId ?? null) !== input.expectedImageId &&
+       (character.portraitId ?? null) !== input.imageId)
+    throw new Error('Portrait changed in another window. Reopen the portrait selector before replacing it.');
+   if (input.imageId && !this.repo.db.prepare(
+    'SELECT 1 FROM campaign_images WHERE campaign_id=? AND image_id=?',
+   ).get(input.campaignId, input.imageId))
+    throw new Error('Choose an image from this campaign library');
+   // Change only this canonical association, without generic map/clock normalization.
+   const changed = this.repo.db.prepare(
+    'UPDATE campaigns SET public_state=json_set(public_state, ?, json(?)),revision=revision+1,updated_at=? WHERE id=? AND revision=?',
+   ).run(`$.characters[${index}].portraitId`, JSON.stringify(input.imageId),
+    new Date().toISOString(), record.id, record.revision);
+   if (!changed.changes)
+    throw new Error('This campaign changed in another tab. Reopen the portrait selector.');
+   const updated = this.repo.get(record.id)!;
+   this.repo.db.exec('COMMIT');
+   return updated;
+  } catch (e) {
+   this.repo.db.exec('ROLLBACK');
+   throw e;
+  }
+ }
 }

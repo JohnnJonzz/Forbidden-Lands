@@ -46,6 +46,8 @@ const playerPaths = new Set([
   "/api/gm",
   "/api/dice",
   "/api/characters",
+  "/api/portraits",
+  "/api/images",
   "/api/creatures",
   "/api/activities",
   "/api/quarter-resolution",
@@ -66,7 +68,7 @@ export function authorizeMutationRequest(request: Request) {
   const path = new URL(request.url).pathname;
   // This explicit launcher serves a synthetic development database only. Until later
   // milestones wire their services, no legacy administrative endpoint may start gameplay.
-  if(process.env.RAVENLAND_PHASE7_PROFILE && !['/api/gameplay/simple','/api/gameplay/chronicle','/api/gameplay/knowledge','/api/compendium','/api/gameplay/shared','/api/gameplay','/api/gameplay/quarter','/api/gameplay/injuries','/api/gameplay/testing','/api/gameplay/conversation','/api/gameplay/rolls','/api/sourcebooks','/api/player-access','/api/characters','/api/images'].includes(path))throw new AIError('phase7_boundary','This isolated Phase 7 profile supports planning and character editing, with Pending Rolls in upgraded profiles. Legacy gameplay mutations are disabled.',409);
+  if(process.env.RAVENLAND_PHASE7_PROFILE && !['/api/gameplay/simple','/api/gameplay/chronicle','/api/gameplay/knowledge','/api/compendium','/api/gameplay/shared','/api/gameplay','/api/gameplay/quarter','/api/gameplay/injuries','/api/gameplay/testing','/api/gameplay/conversation','/api/gameplay/rolls','/api/sourcebooks','/api/player-access','/api/characters','/api/images','/api/portraits'].includes(path))throw new AIError('phase7_boundary','This isolated Phase 7 profile supports character editing, including portraits. Legacy gameplay mutations remain disabled; use the current Phase 7 play screen for supported game actions.',409);
   if (isTrustedLocalRequest(request)) return;
   if (path === "/api/player-access") return;
   if(["/api/sourcebooks","/api/compendium"].includes(path)&&isGM(request.headers.get("x-ravenland-gm-token")))return;
