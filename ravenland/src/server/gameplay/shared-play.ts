@@ -1,3 +1,4 @@
+import {attachedChatRolls} from "./chat-rolls";
 import { initializeWorld, worldContext } from "./world-initialization";
 import {sharedRules} from "../sourcebooks/shared-gm";
 import { simpleMode, rejectProcedural } from "./simple-mode";
@@ -1160,6 +1161,7 @@ export async function sharedConverse(
       view: gameplayView(repo, c.campaignId, c.actorId, p, file),
     };
 
+  const attachedRolls = simple ? attachedChatRolls(repo,c.campaignId,c.text,p,file) : [];
   const worldTransition = simple ? initializeWorld(repo,c,p,file) : null;
   const state = sharedView(repo, c.campaignId, c.actorId, p)!;
 
@@ -1205,6 +1207,7 @@ export async function sharedConverse(
       rulesPolicy:rules?.policy,
       rulesCoverage:rules?.missing,
       worldTransition,
+      attachedRolls,
     },
     c.operationId,
     narrator,

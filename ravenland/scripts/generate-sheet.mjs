@@ -15,7 +15,7 @@ for(const rows of [equipment.weapons,equipment.armor,equipment.shields]){
 html=html.replace(/\/\/ BEGIN GENERATED EQUIPMENT[\s\S]*?\/\/ END GENERATED EQUIPMENT/,'// BEGIN GENERATED EQUIPMENT\n        this.equipmentCatalog = '+JSON.stringify(equipment)+';\n        // END GENERATED EQUIPMENT');
 writeFileSync(root+'src/lib/equipment-catalog-data.ts','// Generated from equipment-catalog.json. Edit the root JSON, not this file.\nexport const equipmentCatalog = '+JSON.stringify(equipment,null,2)+' as const;\n');
 if(registry.attributes.length!==4||registry.skills.length!==16||new Set(registry.skills.map(s=>s.id)).size!==16||registry.skills.some(s=>s.origin!=='official'||!registry.attributes.some(a=>a.id===s.attribute)))throw Error('Invalid canonical character registry');
-const skillConfig=registry.skills.map(s=>({id:s.id,name:s.name,attr:s.attribute}));
+const skillConfig=registry.skills.map(s=>({id:s.id,name:s.id==='stealth'?'Sneak':s.name,attr:s.attribute}));
 html=html.replace(/this.skillsConfig = \[[\s\S]*?\];/, 'this.skillsConfig = '+JSON.stringify(skillConfig,null,12)+';');
 const creatureCode=ts.transpile(readFileSync(root+'src/lib/creature-load.ts','utf8'),{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.ES2020}).replace(/^import.*$/gm,'').replace(/^export /gm,'')+'\n'+readFileSync(root+'scripts/sheet-creatures.js','utf8');
 html=html.replace(/\/\* CREATURE SCRIPT \*\/|\/\/ BEGIN GENERATED CREATURES[\s\S]*?\/\/ END GENERATED CREATURES/,'// BEGIN GENERATED CREATURES\n'+creatureCode+'\n// END GENERATED CREATURES');
