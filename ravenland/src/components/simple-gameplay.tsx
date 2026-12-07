@@ -281,7 +281,8 @@ export function SimpleGameplay({
                               <img
                                 className="ai-scene-image"
                                 src={imageUrl(m.sceneImageId, view.campaignId)}
-                                alt="Scene selected from the campaign image library"
+                                alt={m.visual?.label??"Scene selected from the campaign image library"}
+                                onError={e=>{e.currentTarget.hidden=true;}}
                               />
                             )}
                           </div>
@@ -411,6 +412,8 @@ export function SimpleGameplay({
             ) : panel === "Image Library" ? (
               <ImageLibraryPanel
                 campaignId={view.campaignId}
+                sceneBusy={busy}
+                onClearScene={view.isTableGM?async()=>{await send('/api/gameplay/shared',{...envelope,operation:'scene',imageId:null,reason:'Table GM cleared the current scene image.'});}:undefined}
                 onScene={
                   view.isTableGM
                     ? async (image) => {

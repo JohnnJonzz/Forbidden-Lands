@@ -1,3 +1,5 @@
+import {simpleMode} from "./simple-mode";
+import {repeatedJournal,historicalRecall,supportedAccount} from "./living-continuity";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SqliteCampaignRepository } from "../sqlite";
@@ -121,6 +123,9 @@ export function captureKnowledge(
   if (!reply || reply.role !== "gm")
     throw Error("Capture requires the saved GM response.");
   const player = s.messages.find((m) => m.id === turn && m.role === "player");
+  const living=simpleMode(repo,id);
+  if(living&&historicalRecall(player?.text??'')){input.memories=[];input.journal=undefined;}
+
   const evidence = (e: { source: "reply" | "player"; excerpt: string }) => {
     const source = e.source === "reply" ? reply : player;
     return source && source.text.includes(e.excerpt) ? source : null;
@@ -138,7 +143,7 @@ export function captureKnowledge(
       continue;
     }
     // A claim or suspicion is never silently promoted by automatic capture.
-    const kind =
+    const kind = living&&m.knowledgeKind==='fact'&&source.role==='player'?'claim':
       m.knowledgeKind === "fact" &&
       /\b(claims|alleges|says|suspects|believes|rumou?r)\b/i.test(m.summary)
         ? /suspects|believes/i.test(m.summary)
@@ -152,18 +157,23 @@ export function captureKnowledge(
       knowledgeKind: kind,
       visibility: kind === "secret" ? "GM Only" : "Party Known",
       importance: m.importance,
-      characterIds: m.characterIds,
+      characterIds: living&&m.category==='NPC'?[]:m.characterIds,
       npcIds: m.npcIds,
-      hexIds: [],
+      hexIds: living?[s.campaign.hex]:[],
       faction: "",
       quest: "",
       storyState: "active",
     };
+    const existingNPC=living&&m.category==='NPC'?store.list(id,false).find(old=>old.category==='NPC'&&old.visibility===content.visibility&&!old.targetMemoryId&&old.status!=='archived'&&(m.npcIds.includes(old.id)||old.title.toLowerCase()===m.title.toLowerCase())):undefined;
+    if(existingNPC){
+      content.title=existingNPC.title;
+      if(existingNPC.status==='proposed'){ids.push(existingNPC.id);continue;}
+    }
     const memory = store.propose(
       id,
       content,
       { kind: "chat", id: source.id },
-      null,
+      existingNPC?.id??null,
       {
         sourceType: "chat",
         sourceId: source.id,
@@ -175,19 +185,31 @@ export function captureKnowledge(
         generatedBy: "shared-gm",
       },
     );
-    if (memory) ids.push(memory.id);
+    if (memory) {
+      ids.push(memory.id);
+      // New NPC/site identity can be established by actual successful narration,
+      // without a per-turn review chore. Never auto-edit existing/locked canon.
+      if(living&&['NPC','Location'].includes(m.category)&&!memory.targetMemoryId&&memory.status==='proposed'&&kind!=='secret'&&source.role==='gm'&&source.text.includes(m.summary)&&source.text.toLowerCase().includes(m.title.toLowerCase())&&!memory.canonWarnings?.length)
+        store.review(id,memory.id,memory.revision,'approve','New evidence-backed narrative identity; no mechanics or existing canon changed.');
+    }
   }
   let journalId: string | null = null;
+  if(living&&input.journal){const source=evidence(input.journal.evidence);if(source&&!supportedAccount(input.journal.text,source.text)){evidenceRejected++;input.journal=undefined;}}
   if (input.journal && !evidence(input.journal.evidence)) evidenceRejected++;
   if (input.journal && evidence(input.journal.evidence)) {
     const j = input.journal,
       source = evidence(j.evidence)!;
+    if(living&&(/\b(claims|believes|suspects|alleges|rumou?r)\b/i.test(j.evidence.excerpt)||source.role==='player')&&!/\b(claim|belie|suspect|unverified|unresolved|account|rumou?r)/i.test(j.text)){
+      j.title=('Reported account — '+j.title).slice(0,100);
+      j.text=(source.role==='player'?'Player account (unverified): ':'Unverified NPC account: ')+j.evidence.excerpt;
+    }
+
     const signature = digest({
       title: j.title.toLowerCase().trim(),
       text: j.text.toLowerCase().trim(),
       ...ref(s),
     });
-    const duplicate = s.journal.some(
+    const duplicate = (living&&repeatedJournal(s.journal,j,s.campaign.hex)) || s.journal.some(
       (old) =>
         old.knowledge &&
         digest({
@@ -320,7 +342,9 @@ export function knowledgeContext(
       )
       .get(id, run),
     store = new SqliteMemoryRepository(repo);
-  const words = query.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+  const context=simpleMode(repo,id)?[s.campaign.location,...s.messages.filter(m=>m.role==='gm').slice(-2).map(m=>m.text.slice(0,400)),...store.list(id,false).filter(m=>m.category==='NPC'&&query.toLowerCase().includes(m.title.toLowerCase())).map(m=>m.title)].join(' '):'';
+  const words = [...new Set(query.toLowerCase().match(/[a-z]{4,}/g) ?? [])];
+  const sceneWords=[...new Set(context.toLowerCase().match(/[a-z]{4,}/g)??[])];
   const entries = s.journal
     .filter(
       (j) =>
@@ -333,6 +357,8 @@ export function knowledgeContext(
         words.filter((w) => (j.title + " " + j.text).toLowerCase().includes(w))
           .length *
           10 +
+        sceneWords.filter(w=>(j.title+' '+j.text).toLowerCase().includes(w)).length*2 +
+        (j.knowledge?.hex===s.campaign.hex?3:0)+
         i / Math.max(1, s.journal.length),
     }))
     .sort((a, b) => b.score - a.score)

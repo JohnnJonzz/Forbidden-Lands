@@ -1,3 +1,4 @@
+import {requirePhase7MapRead} from "@/server/gameplay/map-read";
 import {mutationDenial} from '@/server/mutation-authority';
 import {z} from 'zod';
 import {isTrustedLocalRequest} from '@/server/local-play';
@@ -7,7 +8,7 @@ import {imageCategories} from '@/lib/images';
 import {NextResponse} from 'next/server';
 import {ImageLibrary,maxImageBytes} from '@/server/images/library';
 export const runtime='nodejs';
-export async function GET(request:Request){try{return NextResponse.json({images:new ImageLibrary().list(new URL(request.url).searchParams.get('campaignId')??'')},{headers:{'Cache-Control':'no-store'}})}catch{return NextResponse.json({error:'Campaign image library not found'},{status:404})}}
+export async function GET(request:Request){try{const id=new URL(request.url).searchParams.get('campaignId')??'';requirePhase7MapRead(request,id);return NextResponse.json({images:new ImageLibrary().list(id)},{headers:{'Cache-Control':'no-store'}})}catch{return NextResponse.json({error:'Campaign image library not found'},{status:404})}}
 export async function POST(request:Request){const denied=mutationDenial(request);if(denied)return denied;try{
  const origin=request.headers.get('origin');if(origin&&new URL(origin).host!==request.headers.get('host'))throw new Error('Origin mismatch');
  if(!request.headers.get('content-type')?.startsWith('multipart/form-data'))throw new Error('Upload an image file');

@@ -1,3 +1,4 @@
+import {visualContext, selectVisual, manualVisual} from "./living-visuals";
 import {attachedChatRolls} from "./chat-rolls";
 import { initializeWorld, worldContext } from "./world-initialization";
 import {sharedRules} from "../sourcebooks/shared-gm";
@@ -84,7 +85,7 @@ const command = z
     imageId: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
-      .optional(),
+      .nullable().optional(),
     characterId: z.string().optional(),
     resource: z.enum(["food", "water"]).optional(),
     unmet: z.boolean().optional(),
@@ -298,13 +299,14 @@ export function gmContext(
   query = "",
 ) {
   const compact = concise(state);
+  const living = simpleMode(repo,id) ? visualContext(repo,id,query) : undefined;
   if (!gmEnabled(repo, id)) return compact;
   return {
     ...compact,
     ...(simpleMode(repo,id) ? {due:[],needsDue:false,assignments:[],checkpoint:undefined} : {}),
     simpleMode: simpleMode(repo,id),
     ...(simpleMode(repo,id) ? {worldState:worldContext(repo,id,query)} : {}),
-    availableImages: simpleMode(repo,id) ? repo.db.prepare("SELECT image_id AS id,name,category FROM campaign_images WHERE campaign_id=? AND category IN ('Terrain','Location','Scene') LIMIT 30").all(id) : undefined,
+    ...(living?{livingWorld:living,availableImages:living.availableImages}:{}),
     mapContext: simpleMode(repo,id) ? (()=>{const row=repo.db.prepare('SELECT public_data FROM geography_hexes WHERE coordinate=?').get(state.clock.hex);return {current:row?JSON.parse(String(row.public_data)):null,adjacent:repo.db.prepare('SELECT to_hex FROM geography_edges WHERE from_hex=?').all(state.clock.hex)};})() : undefined,
     conversation: repo
       .get(id)!
@@ -320,7 +322,7 @@ export function gmContext(
       })),
     calendar: calendarView(repo.get(id)!.session),
     objective: repo.get(id)!.session.campaign.objective.slice(0, 1000),
-    journal: publicJournal(repo.get(id)!.session)
+    journal: (knowledgeEnabled(repo,id)?[]:publicJournal(repo.get(id)!.session))
       .slice(-6)
       .map((j) => ({ id: j.id, title: j.title, text: j.text.slice(0, 2000) })),
     memories: new SqliteMemoryRepository(repo)
@@ -563,8 +565,8 @@ export async function submitBatch(
         }
       } else if (c.operation === "scene") {
         if (
-          !c.imageId ||
-          !db
+          c.imageId === undefined ||
+          c.imageId && !db
             .prepare(
               "SELECT 1 FROM campaign_images WHERE campaign_id=? AND image_id=?",
             )
@@ -576,7 +578,10 @@ export async function submitBatch(
           role: "gm",
           author: "Scene",
           text: c.reason,
-          sceneImageId: c.imageId,
+          ...(c.imageId?{sceneImageId:c.imageId}:{}),
+          visual: manualVisual(repo,c.campaignId,c.imageId??null),
+          createdAt:new Date().toISOString(),
+          sceneContext:{date:s.campaign.date,quarter:s.campaign.quarter,hex:s.campaign.hex,activityId:activity?.id??null},
         });
       } else if (c.operation === "share") {
         const item = s.activityState?.provisions.find(
@@ -1244,7 +1249,7 @@ export async function sharedConverse(
             ? "mock"
             : "openai",
         text,
-        ...(simple && narrative.reply?.imageId && repo.db.prepare("SELECT 1 FROM campaign_images WHERE campaign_id=? AND image_id=? AND category IN ('Terrain','Location','Scene')").get(c.campaignId,narrative.reply.imageId) ? {sceneImageId:narrative.reply.imageId} : {}),
+
         ...(gmEnabled(repo, c.campaignId)
           ? { createdAt: new Date().toISOString(), aiRequestId: c.operationId }
           : {}),
@@ -1259,6 +1264,21 @@ export async function sharedConverse(
       s.messages.at(-1)!.id,
       narrative.reply?.knowledge,
     );
+    let visualCapture:unknown;
+    if(simple&&narrative.reply){
+      repo.db.exec('SAVEPOINT living_visual');
+      try{
+        const selected=selectVisual(repo,c.campaignId,text,narrative.reply.visual,narrative.reply.imageId);
+        visualCapture={status:selected.status};
+        if(selected.status==='selected'||selected.status==='unchanged'){
+          const current=repo.get(c.campaignId)!.session;
+          const message=current.messages.find(m=>m.id===s.messages.at(-1)!.id)!;
+          if(selected.status==='selected')message.sceneImageId=selected.sceneImageId;message.visual=selected.visual;
+          writeStationarySession(repo,c.campaignId,current);
+        }
+        repo.db.exec('RELEASE living_visual');
+      }catch{repo.db.exec('ROLLBACK TO living_visual');repo.db.exec('RELEASE living_visual');visualCapture={status:'failed',reason:'image_selection_failed'};}
+    }
     repo.db
       .prepare(
         "UPDATE phase7_shared_batches SET text=?,status=?,packet_json=?,model_calls=? WHERE id=?",
@@ -1274,6 +1294,7 @@ export async function sharedConverse(
           rulesEvidence: rules ? {requested:rules.requested,citations:rules.citations,missing:rules.missing} : undefined,
           providerError,
           knowledgeCapture,
+          visualCapture,
           providerDiagnostics: narrative.diagnostics,
         }),
         narrative.diagnostics.attempted ? 1 : 0,
