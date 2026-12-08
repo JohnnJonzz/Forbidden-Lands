@@ -260,9 +260,9 @@ export function derivePool(
     );
   const talents: string[] = [];
   if (activity === "Forage" && rank("Path of the Forest")) {
-    if (ch.profession.toLowerCase() !== "druid")
+    if (ch.profession.toLowerCase() !== "hunter")
       throw Error(
-        "Path of the Forest requires an actual Druid, not general Pathfinder.",
+        "Path of the Forest requires an actual Hunter, not general Pathfinder.",
       );
     r.find(
       /PATH OF THE FOREST.*succeed automatically.*roll first and spend the point if you fail/i,

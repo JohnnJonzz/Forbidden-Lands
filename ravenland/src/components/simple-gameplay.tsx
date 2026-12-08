@@ -47,18 +47,19 @@ export function SimpleGameplay({
       body: Record<string, unknown>;
     } | null>(null),
     scroll = useRef<HTMLDivElement>(null);
+  const draftText=useRef(text);draftText.current=text;
   const attached=useRef(new Map<string,string>()),attaching=useRef(new Set<string>());
   useEffect(()=>{
     let alive=true;
     const attach=async(d:RollAttachmentNotice)=>{
-      if(d?.campaignId!==view.campaignId||attaching.current.has(d.rollId))return;
+      if(d?.campaignId!==view.campaignId||attaching.current.has(d.rollId)||d.refreshOnly&&!draftText.current.includes('[Saved roll: '+d.rollId+']'))return;
       attaching.current.add(d.rollId);
       try{
         const r=await fetch('/api/gameplay/roll-attachment?'+new URLSearchParams({campaignId:d.campaignId,characterId:d.characterId,rollId:d.rollId}),{cache:'no-store'}),data=await r.json();
         if(!r.ok)throw Error(data.error);
         if(!alive)return;
         const previous=attached.current.get(d.rollId);
-        setText(t=>previous&&t.includes(previous)?t.replace(previous,data.summary):t.includes(data.summary)?t:(t?t+'\n\n':'')+data.summary);
+        setText(t=>previous&&t.includes(previous)?t.replace(previous,data.summary):t.includes('[Saved roll: '+d.rollId+']')?t.replace(new RegExp('\\[Saved roll: '+d.rollId+'\\][\\s\\S]*?\\[/Saved roll\\]'),data.summary):t.includes(data.summary)?t:(t?t+'\n\n':'')+data.summary);
         attached.current.set(d.rollId,data.summary);if(allowPanelClose())setPanel('Conversation');setError('');
         if(view.party.some(c=>c.id===data.characterId&&c.mayAct))setActor(data.characterId);
         setTimeout(()=>document.getElementById('simple-message')?.focus(),0);

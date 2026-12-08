@@ -79,6 +79,9 @@ export function journeyRollContext(repo: SqliteCampaignRepository, id: string, r
     const role = character === j.leader && /^survival$/i.test(skill) ? 'Navigation' as const : character === j.watch && /^scouting$/i.test(skill) ? 'Watch' as const : undefined;
     return role ? { segmentId: j.id, step: j.entered.length, from: s.campaign.hex, target: j.route[j.entered.length], role } : undefined;
 }
+export function journeyAuthority(repo:SqliteCampaignRepository,id:string,run:string){
+ const s=repo.get(id)!.session,j=latest(repo,id,run);const ready=j?.status==='waiting'?s.dice?.find(d=>d.characterId===j.leader&&d.status==='Pending'&&d.phase7?.journey?.segmentId===j.id&&d.phase7.journey.step===j.entered.length&&d.phase7.journey.from===s.campaign.hex&&d.phase7.journey.target===j.route[j.entered.length]&&d.talentEffects?.some(e=>e.ability==='forest-navigation')):undefined;return {verifiedResultWaitingForAttachment:ready?{rollId:ready.id,rolledSuccesses:ready.result.successes,ability:'Path of the Forest',wpAlreadySpent:true,needsAttachment:true}:null,currentHex:s.campaign.hex,committedPrefix:j?.entered??[],pendingTarget:j?.status==='waiting'?j.route[j.entered.length]??j.destination??null:null,status:j?.status??'none',required:j?.requested??[],remainingCapacity:j?.status==='waiting'?Math.max(0,j.allowance-j.entered.length):0,date:s.campaign.date,quarter:s.campaign.quarter,policy:'Only currentHex/committedPrefix describe actual position. pendingTarget is NOT entered. Approaching is not arrival. Neither prose nor a typed talent claim changes these facts.'};
+}
 export function journeyContext(repo: SqliteCampaignRepository, id: string, run: string) {
     const j = latest(repo, id, run);
     const s = repo.get(id)!.session;
@@ -374,7 +377,7 @@ export function prepareJourney(repo: SqliteCampaignRepository, c: {
             }
             if (nav) {
                 j.rollIds.push(nav.rollId);
-                if (nav.result.successes === 0) {
+                if (!(nav.effective?.talents.some(e=>e.ability==='forest-navigation')&&nav.effective.success)&&nav.result.successes === 0) {
                     const value = die(6) * 10 + die(6), m = mishap(value);
                     j.mishap = { value, name: m.name, unresolved: m.unresolved };
                     interrupted = m.unresolved;

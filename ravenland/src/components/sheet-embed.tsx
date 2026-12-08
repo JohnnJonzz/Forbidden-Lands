@@ -11,7 +11,7 @@ import {procedureContextSchema} from '@/lib/consequences/schema';
 import type {RequestedSheetRoll} from '@/lib/combat/requested-roll';
 import {combatRollContextSchema} from '@/lib/dice/schema';
 import {SheetAttackPreparation} from './sheet-attack-preparation';
-import {offerRollAttachment} from '@/lib/dice/attachment';
+import {offerRollAttachment,refreshRollAttachment} from '@/lib/dice/attachment';
 import {sheetAssetVersion} from '@/lib/sheet-version';
 import {pendingDiceSchema} from '@/lib/dice/schema';
 import {canPush} from '@/lib/dice/engine';
@@ -53,6 +53,17 @@ export function SheetEmbed({character,mode,onChange,campaignId,dice=[],onDice,le
    if(message?.type==='ravenland:phase7-link'&&message.characterId===current.current.character.id){try{await current.current.onPhase7Link?.(message.rollId,message.requestId,message.revision,message.rollRevision);}catch(e){setStageError((e as Error).message);}return;}
    if(message?.type==='ravenland:focus-roller'&&message.characterId===current.current.character.id){frame.current?.scrollIntoView({block:'start',behavior:'smooth'});return}
    if(message?.type==='ravenland:prepare-weapon'&&message.characterId===current.current.character.id&&Number.isInteger(message.weaponIndex)){setPreparing(message.weaponIndex);return}
+   if(!legacyGameplay&&campaignId&&message?.characterId===current.current.character.id&&['ravenland:talent-options','ravenland:apply-talent'].includes(message?.type)){
+    const rollId=message.rollId;
+    if(!/^[-a-f0-9]{36}$/.test(rollId??''))return;
+    try{
+     const applying=message.type==='ravenland:apply-talent';
+     if(applying){await queue.current!.flush();if(queue.current!.error)throw queue.current!.error;}
+     const response=await fetch('/api/gameplay/talents'+(applying?'':'?'+new URLSearchParams({campaignId,actorId:message.characterId,rollId})),applying?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId,actorId:message.characterId,rollId,choice:message.choice,revision:message.revision,operationId:message.operationId})}:{cache:'no-store'}),value=await response.json();if(!response.ok)throw Error(value.error);
+     if(applying){const card=pendingDiceSchema.parse(value.card);frame.current?.contentWindow?.postMessage({type:'ravenland:roll-sync',characterId:card.characterId,cards:[{card,canPush:canPush(card)}]},location.origin);const sheet=sheetFor(value.character);if(!queue.current!.dirty){queue.current!.reset(sheet);baseline.current=sheet;view.current=sheet;frame.current?.contentWindow?.postMessage({type:'ravenland:sheet-sync',characterId:message.characterId,sheet,mode},location.origin);}frame.current?.contentWindow?.postMessage({type:'ravenland:talent-result',rollId,success:true,message:'Talent recorded. Willpower was spent once; dice and Push consequences are unchanged.'},location.origin);refreshRollAttachment({campaignId,characterId:card.characterId,rollId:card.id});window.dispatchEvent(new Event('ravenland:campaign-refresh'));}
+     else frame.current?.contentWindow?.postMessage({type:'ravenland:talent-options',...value},location.origin);
+    }catch(e){const text=(e as Error).message;setStageError(text);frame.current?.contentWindow?.postMessage({type:'ravenland:talent-result',rollId,success:false,message:text},location.origin);}return;
+   }
    if(!legacyGameplay&&message?.type==='ravenland:attach-roll'){if(current.current.phase7Roller?.simpleMode&&message.characterId===current.current.character.id&&campaignId&&/^[-a-f0-9]{36}$/.test(message.rollId??'')){offerRollAttachment({campaignId,characterId:message.characterId,rollId:message.rollId});setStageError('');}else setStageError('Attach to chat is available in Simplified AI GM mode.');return;}
    if(message?.type==='ravenland:attach-roll'&&message.characterId===current.current.character.id&&campaignId&&/^[-a-f0-9]{36}$/.test(message.rollId??'')){try{const r=await fetch('/api/combat?'+new URLSearchParams({campaignId,characterId:message.characterId}),{cache:'no-store'}),v=await r.json();if(!r.ok)throw Error(v.error);const rejected=v.unavailableRolls?.find((d:{id:string})=>d.id===message.rollId);if(rejected)throw Error(rejected.reason);offerRollAttachment({campaignId,characterId:message.characterId,rollId:message.rollId});setStageError('')}catch(e){setStageError((e as Error).message)}return}
    const acknowledge=(response:unknown,rollId:string)=>{const cards=(response as {record?:{session?:{dice?:unknown[]}}})?.record?.session?.dice??[];for(const raw of cards){const parsed=pendingDiceSchema.safeParse(raw);if(parsed.success&&parsed.data.id===rollId&&parsed.data.characterId===current.current.character.id){frame.current?.contentWindow?.postMessage({type:'ravenland:roll-sync',characterId:parsed.data.characterId,cards:[{card:parsed.data,canPush:canPush(parsed.data)}]},location.origin)}}};

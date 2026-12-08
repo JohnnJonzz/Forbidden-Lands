@@ -1,3 +1,4 @@
+import {effectiveRoll} from '../../lib/dice/talent';
 import type {SqliteCampaignRepository} from '../sqlite';
 import {type CharacterPrincipal,requireCharacterAccess} from '../character-access';
 import {tableGM} from '../narrative/authority';
@@ -14,7 +15,7 @@ export function chatRoll(repo:SqliteCampaignRepository,campaignId:string,charact
  const s=repo.get(campaignId)!.session,card=s.dice?.find(d=>d.id===rollId&&d.characterId===characterId),ch=s.characters.find(c=>c.id===characterId);
  if(!card||!ch)throw Error('That saved roll is not available for this campaign character.');
  if(card.phase7?.runId&&card.phase7.runId!==testRun(repo,campaignId)?.id)throw Error('That saved roll belongs to a previous test run.');
- return {rollId:card.id,characterId:ch.id,character:ch.name,summary:rollChatSummary(card,ch.name),original:card.original,result:card.result,metadata:card.metadata,gearDamageApplied:card.gearDamageApplied,gearDamageManual:card.gearDamageManual};
+ return {effective:effectiveRoll(card),rollId:card.id,characterId:ch.id,character:ch.name,summary:rollChatSummary(card,ch.name),original:card.original,result:card.result,metadata:card.metadata,gearDamageApplied:card.gearDamageApplied,gearDamageManual:card.gearDamageManual};
 }
 export function attachedChatRolls(repo:SqliteCampaignRepository,id:string,text:string,p:CharacterPrincipal|null,file?:string){
  const ids=[...new Set([...text.matchAll(/\[Saved roll: ([a-f0-9-]{36})\]/gi)].map(m=>m[1]))];

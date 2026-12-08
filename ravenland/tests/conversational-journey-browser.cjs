@@ -152,7 +152,7 @@ const { setup } = require("./conversational-journey-fixture.ts"),
     await page.getByAltText('Dark Forest',{exact:true}).waitFor();
     const retry=await gm.request.post(url+'/api/gameplay/conversation',{data:sent});assert.equal(retry.status(),200);assert.equal(models().length,2);
     await reader.goto(url+'/campaigns/'+f.id+'/play');await reader.getByRole('button',{name:'Tell the GM',exact:true}).waitFor();
-    await stop();await start();await page.reload();await page.getByRole('button',{name:'Tell the GM',exact:true}).waitFor();
+    await page.close();await reader.close();await stop();await start();page=await gm.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(url+'/campaigns/'+f.id+'/play');await page.getByRole('button',{name:'Tell the GM',exact:true}).waitFor();
     session=f.repo.get(f.id).session;assert.equal(session.campaign.hex,'V07');assert.equal(session.campaign.quarter,'Day');assert.equal(session.journey.log.length,1);
     await tell('[Saved roll: '+roll+']');assert.equal(f.repo.get(f.id).session.calendarState.elapsedQuarters,1);
     assert.equal(models().length,3);assert.equal(models()[1].hex,'V07');assert.equal(models()[1].terrain,'Dark Forest');assert.equal(models()[1].quarter,'Day');assert.equal(models().some(m=>m.hiddenLeak),false);assert.ok(models().every(m=>m.guidance));

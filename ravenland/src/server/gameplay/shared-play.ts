@@ -1,4 +1,4 @@
-import {prepareJourney,journeyContext,journeyMapContext} from "./conversational-journey";
+import {prepareJourney,journeyContext,journeyMapContext,journeyAuthority} from "./conversational-journey";
 import {visualContext, selectVisual, manualVisual} from "./living-visuals";
 import {attachedChatRolls} from "./chat-rolls";
 import { initializeWorld, worldContext } from "./world-initialization";
@@ -309,6 +309,7 @@ export function gmContext(
     ...(simpleMode(repo,id) ? {worldState:worldContext(repo,id,query)} : {}),
     ...(living?{livingWorld:living,availableImages:living.availableImages}:{}),
     mapContext: simpleMode(repo,id) ? journeyMapContext(repo,id) : undefined,
+    journeyAuthority:simpleMode(repo,id)?journeyAuthority(repo,id,testRun(repo,id)!.id):undefined,
     journey: simpleMode(repo,id) ? journeyContext(repo,id,testRun(repo,id)!.id) : undefined,
     conversation: repo
       .get(id)!
@@ -1297,6 +1298,7 @@ export async function sharedConverse(
         JSON.stringify({
           input: c.text,
           requestedAt,
+          requestedScene:{date:state.clock.date,quarter:state.clock.quarter,hex:state.clock.hex},
           requested,
           worldTransition,
           ...JSON.parse(String(repo.db.prepare("SELECT packet_json FROM phase7_shared_batches WHERE id=?").get(c.operationId)!.packet_json)),

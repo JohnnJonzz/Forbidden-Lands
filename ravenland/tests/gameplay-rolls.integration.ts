@@ -139,8 +139,8 @@ test("Path of the Forest authorizes exactly 1 WP, preserves raw failure and supp
   try {
     const r = f.repo.get(f.id)!,
       ch = r.session.characters[0];
-    ch.profession = "Druid";
-    ch.sheet!.profession = "Druid";
+    ch.profession = "Hunter";
+    ch.sheet!.profession = "Hunter";
     ch.sheet!.talents = [{ name: "Path of the Forest", rank: "1", type: "P" }];
     f.repo.update(r.id, r.revision, r.session);
     f.plan();
@@ -299,8 +299,8 @@ test("insufficient WP, missing talent, and illegal timing cannot override a save
   try {
     const r = f.repo.get(f.id)!,
       ch = r.session.characters[0];
-    ch.profession = "Druid";
-    ch.sheet!.profession = "Druid";
+    ch.profession = "Hunter";
+    ch.sheet!.profession = "Hunter";
     ch.sheet!.talents = [{ name: "Path of the Forest", rank: "1", type: "P" }];
     ch.sheet!.willpower = "0";
     f.repo.update(r.id, r.revision, r.session);

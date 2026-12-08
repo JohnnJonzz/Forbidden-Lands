@@ -1,3 +1,4 @@
+import {effectiveRoll} from './talent';
 import type {PendingDice} from './schema';
 import {skillDisplayName} from '../rules/character-registry';
 export function rollChatSummary(card:PendingDice,name:string){
@@ -13,6 +14,7 @@ export function rollChatSummary(card:PendingDice,name:string){
   `Recorded attribute damage: ${r.attributeDamage} (${!r.attributeDamage?'none; informational':card.metadata.attribute?'already processed by roller for '+card.metadata.attribute+'; capped by remaining attribute':'unbound attribute; manual application remains'}).`,
   `Recorded gear damage: ${r.gearDamage}; applied: ${card.gearDamageApplied}; manual application remaining: ${card.gearDamageManual}.`,
   `Willpower gained: ${r.willpower} (${r.pushed?'already applied by roller':'none; informational'}).`,
+  ...(card.talentEffects?.length?[...card.talentEffects.map(e=>`${e.name} rank ${e.rank}: ${e.cost} WP already spent; ${e.kind==='automatic'?'automatic '+e.action+' success':e.addedSuccesses+' added successes'}; dice unchanged.`),`Effective outcome: ${effectiveRoll(card).successes} effective successes (${r.successes} rolled); use the verified effect once, never spend WP again.`]:[]),
   'Chat attachment only: do not apply, resolve or consume these consequences again.',
   '[/Saved roll]',
  ].join('\n');
