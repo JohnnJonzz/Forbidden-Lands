@@ -1,3 +1,4 @@
+import {prepareJourney,journeyContext,journeyMapContext} from "./conversational-journey";
 import {visualContext, selectVisual, manualVisual} from "./living-visuals";
 import {attachedChatRolls} from "./chat-rolls";
 import { initializeWorld, worldContext } from "./world-initialization";
@@ -307,7 +308,8 @@ export function gmContext(
     simpleMode: simpleMode(repo,id),
     ...(simpleMode(repo,id) ? {worldState:worldContext(repo,id,query)} : {}),
     ...(living?{livingWorld:living,availableImages:living.availableImages}:{}),
-    mapContext: simpleMode(repo,id) ? (()=>{const row=repo.db.prepare('SELECT public_data FROM geography_hexes WHERE coordinate=?').get(state.clock.hex);return {current:row?JSON.parse(String(row.public_data)):null,adjacent:repo.db.prepare('SELECT to_hex FROM geography_edges WHERE from_hex=?').all(state.clock.hex)};})() : undefined,
+    mapContext: simpleMode(repo,id) ? journeyMapContext(repo,id) : undefined,
+    journey: simpleMode(repo,id) ? journeyContext(repo,id,testRun(repo,id)!.id) : undefined,
     conversation: repo
       .get(id)!
       .session.messages.slice(knowledgeEnabled(repo, id) ? -16 : -24)
@@ -345,7 +347,7 @@ export function gmContext(
           kind: b.kind,
           description: b.description,
         })) ?? [],
-      quarter: simpleMode(repo,id) ? "Changes only through the authorized Advance Quarter-Day control; no procedure gates." : "open until an actual committed completion receipt",
+      quarter: simpleMode(repo,id) ? "Changes only through authorized controls or a committed conversational journey receipt; no procedure gates." : "open until an actual committed completion receipt",
       clock: state.clock,
       resourceStatus: state.resourceStatus.map((x) => ({
         name: x.name,
@@ -1168,8 +1170,6 @@ export async function sharedConverse(
 
   const attachedRolls = simple ? attachedChatRolls(repo,c.campaignId,c.text,p,file) : [];
   const worldTransition = simple ? initializeWorld(repo,c,p,file) : null;
-  const state = sharedView(repo, c.campaignId, c.actorId, p)!;
-
   repo.db
     .prepare("INSERT INTO phase7_shared_batches VALUES (?,?,?,?,?,?,?,?,?,?)")
     .run(
@@ -1184,6 +1184,8 @@ export async function sharedConverse(
       "",
       0,
     );
+  const journeyTransition = simple ? prepareJourney(repo,c,attachedRolls,p) : null;
+  const state = sharedView(repo, c.campaignId, c.actorId, p)!;
   let references: any[] = [];
   let retrievalStatus = "available";
   let rules:ReturnType<typeof sharedRules>|undefined;
@@ -1212,12 +1214,13 @@ export async function sharedConverse(
       rulesPolicy:rules?.policy,
       rulesCoverage:rules?.missing,
       worldTransition,
+      journeyTransition,
       attachedRolls,
     },
     c.operationId,
     narrator,
   );
-  const text = narrative.reply?.text ?? (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
+  const text = narrative.reply?.text ?? (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
   const providerError = narrative.error && worldTransition ? {...narrative.error,message:text} : narrative.error;
   const requested = (narrative.reply?.rolls ?? []).filter((x) =>
     state.party.some((c) => c.id === x.characterId),
@@ -1256,13 +1259,18 @@ export async function sharedConverse(
       },
     );
     writeStationarySession(repo, c.campaignId, s);
+    const captured=narrative.reply?.knowledge;
+    // Routine route/mishap receipts already exist. Reserve AI Journal prose for
+    // evidence-backed discoveries or decisions beyond that factual record.
+    const knowledge=journeyTransition&&(journeyTransition as any).committed&&captured?.journal&&!captured.journal.discoveries.length&&!captured.journal.decisions.length&&!captured.journal.objectives.length&&!captured.journal.npcIds.length
+      ? {...captured,journal:undefined}:captured;
     const knowledgeCapture = captureKnowledgeSafely(
       repo,
       c.campaignId,
       c.runId,
       c.operationId,
       s.messages.at(-1)!.id,
-      narrative.reply?.knowledge,
+      knowledge,
     );
     let visualCapture:unknown;
     if(simple&&narrative.reply){
@@ -1291,6 +1299,7 @@ export async function sharedConverse(
           requestedAt,
           requested,
           worldTransition,
+          ...JSON.parse(String(repo.db.prepare("SELECT packet_json FROM phase7_shared_batches WHERE id=?").get(c.operationId)!.packet_json)),
           rulesEvidence: rules ? {requested:rules.requested,citations:rules.citations,missing:rules.missing} : undefined,
           providerError,
           knowledgeCapture,

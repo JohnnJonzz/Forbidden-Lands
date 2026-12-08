@@ -1,3 +1,4 @@
+import {journeyRollContext,journeyRollConsumed} from "./conversational-journey";
 import { simpleMode } from "./simple-mode";
 import { gmEnabled } from "./gm-turns";
 import { sharedEnabled } from "./shared-store";
@@ -906,6 +907,7 @@ export function executeRoll(
         c.rollId,
       );
       made.card.phase7!.runId = testRun(repo, c.campaignId)?.id;
+      if(simple&&spec!.kind==='pool')made.card.phase7!.journey=journeyRollContext(repo,c.campaignId,testRun(repo,c.campaignId)!.id,c.actorId,spec!.skill);
       // Record which scoped approvals existed at generation time, even in miscellaneous mode.
       made.card.phase7!.modifierIds = (
         r
@@ -1115,6 +1117,7 @@ export function executeRoll(
       if (!card) throw Error("Select an actual saved shared roll.");
       rollId = card.id;
       if (c.operation === "push") {
+        if(simple&&journeyRollConsumed(repo,c.campaignId,testRun(repo,c.campaignId)!.id,card.id))throw Error('This saved result already resolved a journey. Push or keep a new check before attaching it; a committed outcome cannot be rewritten.');
         s = applyDiceCommand(
           s,
           {

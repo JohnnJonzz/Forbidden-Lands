@@ -1,0 +1,172 @@
+const { setup } = require("./conversational-journey-fixture.ts"),
+  { chromium } = require("playwright"),
+  assert = require("node:assert/strict"),
+  { spawn } = require("node:child_process"),
+  { readFileSync, existsSync, mkdirSync } = require("node:fs"),
+  path = require("node:path"),
+  { pathToFileURL } = require("node:url"),
+  { randomUUID, createHash } = require("node:crypto"),
+  net = require("node:net");
+(async () => {
+  const f = await setup();
+  const gmToken = randomUUID() + randomUUID(),
+    playerToken = randomUUID() + randomUUID(),
+    grants = [
+      {
+        playerId: "library-gm",
+        tokenHash: createHash("sha256").update(gmToken).digest("hex"),
+        grants: [
+          {
+            campaignId: f.id,
+            characterIds: f.repo.get(f.id).session.characters.map((c) => c.id),
+          },
+        ],
+      },
+      {
+        playerId: "world-reader",
+        tokenHash: createHash("sha256").update(playerToken).digest("hex"),
+        grants: [{ campaignId: f.id, characterIds: [f.actor] }],
+      },
+    ];
+  f.repo.db
+    .prepare("INSERT INTO table_gm_settings VALUES (?,?,?,?,?)")
+    .run(f.id, "library-gm", 1, "test-controller", new Date().toISOString());
+  const root = path.resolve(__dirname, ".."),
+    log = path.join(f.root, "library-models.jsonl"),
+    out =
+      process.env.RAVENLAND_BROWSER_ARTIFACT_DIR ||
+      path.join(f.root, "screens");
+  mkdirSync(out, { recursive: true });
+  let server,
+    browser,
+    logs = "";
+  const port = await new Promise((r) => {
+      const s = net.createServer();
+      s.listen(0, "127.0.0.1", () => {
+        const p = s.address().port;
+        s.close(() => r(p));
+      });
+    }),
+    url = "http://127.0.0.1:" + port;
+  async function until(fn) {
+    for (let n = 0; n < 400; n++) {
+      if (await fn()) return;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    throw Error("Timed out " + logs.slice(-2500));
+  }
+  async function start() {
+    const env = {
+      ...process.env,
+      RAVENLAND_PHASE7_PROFILE: f.file,
+      RAVENLAND_DB_PATH: f.p.database,
+      RAVENLAND_SOURCEBOOK_DIR: f.p.sourcebooks,
+      RAVENLAND_IMAGE_DIR: f.p.images,
+      RAVENLAND_PLAYER_GRANTS: JSON.stringify(grants),
+      OPENAI_API_KEY: "controlled-no-network",
+      RAVENLAND_AI_MODE: "openai",
+      RAVENLAND_WORLD_MODEL_LOG: log,
+      RAVENLAND_WORLD_CAMPAIGN: f.id,
+      NODE_OPTIONS:
+        (process.env.NODE_OPTIONS || "") +
+        " --import=" +
+        pathToFileURL(path.join(root, "tests/fixtures/conversational-journey-runtime.mjs"))
+          .href,
+    };
+    delete env.RAVENLAND_LOCAL_RUNTIME_KEY;
+    delete env.RAVENLAND_GM_REVIEW_TOKEN;
+    server = spawn(
+      process.execPath,
+      [
+        "node_modules/next/dist/bin/next",
+        "dev",
+        "--hostname",
+        "127.0.0.1",
+        "--port",
+        String(port),
+      ],
+      { cwd: root, env },
+    );
+    server.stdout.on("data", (d) => (logs += d));
+    server.stderr.on("data", (d) => (logs += d));
+    await until(async () => {
+      try {
+        return (await fetch(url)).ok;
+      } catch {
+        return false;
+      }
+    });
+  }
+  async function stop() {
+    if (server?.exitCode === null)
+      await new Promise((r) => {
+        const timer = setTimeout(() => server.kill("SIGKILL"), 2000);
+        server.once("exit", () => {
+          clearTimeout(timer);
+          r();
+        });
+        server.kill("SIGTERM");
+      });
+  }
+  try {
+    await start();
+    browser = await chromium.launch({
+      headless: true,
+      executablePath:
+        process.env.RAVENLAND_BROWSER_BINARY ||
+        (process.platform === "linux" && existsSync("/usr/bin/chromium")
+          ? "/usr/bin/chromium"
+          : undefined),
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    });
+    const gm = await browser.newContext({
+        extraHTTPHeaders: { Authorization: "Bearer " + gmToken },
+        viewport: { width: 1440, height: 1000 },
+      }),
+      player = await browser.newContext({
+        extraHTTPHeaders: { Authorization: "Bearer " + playerToken },
+        viewport: { width: 390, height: 844 },
+      });
+    let page = await gm.newPage(),
+      reader = await player.newPage();
+    const errors = [];
+    for (const p of [page, reader])
+      p.on("pageerror", (e) => errors.push(e.message));
+    const {ImageLibrary}=require("../src/server/images/library.ts"),sharp=require("sharp");
+    const art=await new ImageLibrary(f.repo,f.p.images).upload(f.id,{bytes:await sharp({create:{width:12,height:12,channels:3,background:'#334455'}}).png().toBuffer(),type:'image/png',name:'Dark Forest scenery'},'Terrain');
+    const before=structuredClone(f.repo.get(f.id).session);
+    const models=()=>existsSync(log)?readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[];
+    await page.goto(url+'/campaigns/'+f.id+'/play');
+    await page.getByRole('button',{name:'Tell the GM',exact:true}).waitFor();
+    let sent;
+    page.on('request',r=>{if(r.url().endsWith('/api/gameplay/conversation')&&r.method()==='POST')sent=r.postDataJSON();});
+    async function tell(text){const response=page.waitForResponse(r=>r.url().endsWith('/api/gameplay/conversation')&&r.request().method()==='POST');await page.getByLabel('Party declaration',{exact:true}).fill(text);await page.getByRole('button',{name:'Tell the GM',exact:true}).click();const reply=await response;assert.equal(reply.status(),200,await reply.text());await until(async()=>await page.getByLabel('Party declaration',{exact:true}).inputValue()==='');}
+    await tell('The party travels north. Grogahx leads the way, Rose keeps watch, and the others hike.');
+    assert.equal(f.repo.get(f.id).session.campaign.hex,'V09');assert.equal(models().length,1);
+    const roll=f.roll();
+    // The normal authenticated attachment endpoint returns the canonical sheet summary.
+    const attached=await gm.request.get(url+'/api/gameplay/roll-attachment?'+new URLSearchParams({campaignId:f.id,characterId:f.leader.id,rollId:roll}));assert.equal(attached.status(),200);const attachment=await attached.json();
+    await tell(attachment.summary);
+    let session=f.repo.get(f.id).session;
+    assert.equal(session.campaign.hex,'V07');assert.equal(session.campaign.quarter,'Day');assert.equal(session.calendarState.elapsedQuarters,1);assert.equal(session.messages.at(-1).sceneImageId,art.id);assert.equal(session.journey.log.length,1);assert.equal(session.journal.length,0);
+    await page.getByAltText('Dark Forest',{exact:true}).waitFor();
+    const retry=await gm.request.post(url+'/api/gameplay/conversation',{data:sent});assert.equal(retry.status(),200);assert.equal(models().length,2);
+    await reader.goto(url+'/campaigns/'+f.id+'/play');await reader.getByRole('button',{name:'Tell the GM',exact:true}).waitFor();
+    await stop();await start();await page.reload();await page.getByRole('button',{name:'Tell the GM',exact:true}).waitFor();
+    session=f.repo.get(f.id).session;assert.equal(session.campaign.hex,'V07');assert.equal(session.campaign.quarter,'Day');assert.equal(session.journey.log.length,1);
+    await tell('[Saved roll: '+roll+']');assert.equal(f.repo.get(f.id).session.calendarState.elapsedQuarters,1);
+    assert.equal(models().length,3);assert.equal(models()[1].hex,'V07');assert.equal(models()[1].terrain,'Dark Forest');assert.equal(models()[1].quarter,'Day');assert.equal(models().some(m=>m.hiddenLeak),false);assert.ok(models().every(m=>m.guidance));
+    assert.deepEqual(f.repo.get(f.id).session.characters,before.characters);assert.deepEqual(errors,[]);
+    console.log(JSON.stringify({controlledProvider:true,liveProvider:false,nativeWindows:false,conversation:true,northHex:true,quarter:true,attachment:true,retryOnce:true,restart:true,mobile:true,destinationImage:true,hiddenWithheld:true,routeHistory:true,oneCallPerMessage:true,providerCalls:models().length}));
+  } catch (e) {
+    console.error(logs.slice(-7000));
+    throw e;
+  } finally {
+    await browser?.close();
+    await stop();
+    f.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});
