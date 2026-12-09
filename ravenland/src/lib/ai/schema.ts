@@ -1,3 +1,4 @@
+import {geographicFeatureSchema} from '../geographic-provenance';
 import { workflowActionSchema } from "../journey/workflow";
 import { logisticsActionSchema } from "../logistics-schema";
 import {
@@ -22,6 +23,7 @@ export const memoryStatuses = [
 ] as const;
 export const memoryContentSchema = z
   .object({
+    geography: geographicFeatureSchema.optional(),
     knowledgeKind: z
       .enum(["fact", "claim", "belief", "rumor", "theory", "secret"])
       .optional(),
@@ -160,7 +162,7 @@ export const gmOutputSchema = z
     memoryProposals: z
       .array(
         memoryContentSchema
-          .omit({ knowledgeKind: true })
+          .omit({ knowledgeKind: true, geography:true })
           .extend({
             targetMemoryId: z.string().nullable(),
             evidence: proposalEvidenceSchema.nullable(),

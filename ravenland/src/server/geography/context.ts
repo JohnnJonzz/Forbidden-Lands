@@ -1,3 +1,4 @@
+import {geographicSourceAudit,geographicProvenanceConflict,minorFeatureOrigin} from './features';
 import type { SqliteCampaignRepository } from '../sqlite';
 import type { Session } from '../../lib/types';
 import type { GeoHex } from '../../lib/map/types';
@@ -58,6 +59,7 @@ function local(repo: SqliteCampaignRepository, from: string, radius: number) {
     return { origin, nodes: nodes.sort((a, b) => a.distance - b.distance || cmp(a.hex.coordinate, b.hex.coordinate)).slice(0, 37), geo };
 }
 export interface GeographicHex {
+    origin:'mapped';
     coordinate: string;
     terrain: string | null;
     region: string | null;
@@ -76,6 +78,7 @@ export interface GeographicHex {
         id: string;
         name: string;
         status: string;
+        origin:'campaign-established';
         notes: string;
     }[];
 }
@@ -117,7 +120,7 @@ export function geographicContext(repo: SqliteCampaignRepository, id: string, op
             visited.add(l.after.hex);
         }
     const project = (n: typeof nodes[number]): GeographicHex => {
-        const h = n.hex, locations = (s.locations ?? []).filter(l => l.hex === h.coordinate).slice(0, 4).map(l => ({ id: l.id, name: clip(l.name, 100), status: l.status, notes: clip(l.notes, 180) }));
+        const h = n.hex, locations = (s.locations ?? []).filter(l => l.hex === h.coordinate).slice(0, 4).map(l => ({ id: l.id, name: clip(l.name, 100), status: l.status, origin:'campaign-established' as const, notes: clip(l.notes, 180) }));
         const movement = movementClass(h.terrain), constraints: string[] = [];
         if (movement === 'Blocked')
             constraints.push('Ordinary hiking blocked');
@@ -129,19 +132,19 @@ export function geographicContext(repo: SqliteCampaignRepository, id: string, op
             constraints.push('Recorded waterway; border/crossing/ford not verified');
         if (h.printedFeatures.some(f => /iron lock/i.test(f)))
             constraints.push('Recorded barrier blocks ordinary travel');
-        return { coordinate: h.coordinate, terrain: h.terrain ? clip(h.terrain, 50) : null, region: h.region ? clip(h.region, 80) : null, distance: n.distance, bearing: origin ? bearing(origin, h) : 'Unknown', firstDirection: n.firstDirection, path: n.path, routes: h.routes.slice(0, 3).map(v => clip(v, 80)), waterways: h.waterways.slice(0, 3).map(v => clip(v, 80)), charted: charted.has(h.coordinate) || h.coordinate === s.campaign.hex, visited: visited.has(h.coordinate), movement, constraints, description: clip(locations.filter(l => l.status !== 'Rumored').map(l => l.notes).join('\n'), 360), locations };
+        return { origin:'mapped', coordinate: h.coordinate, terrain: h.terrain ? clip(h.terrain, 50) : null, region: h.region ? clip(h.region, 80) : null, distance: n.distance, bearing: origin ? bearing(origin, h) : 'Unknown', firstDirection: n.firstDirection, path: n.path, routes: h.routes.slice(0, 3).map(v => clip(v, 80)), waterways: h.waterways.slice(0, 3).map(v => clip(v, 80)), charted: charted.has(h.coordinate) || h.coordinate === s.campaign.hex, visited: visited.has(h.coordinate), movement, constraints, description: clip(locations.filter(l => l.status !== 'Rumored').map(l => l.notes).join('\n'), 360), locations };
     };
     const sorted = nodes.map(project), current = sorted.find(h => h.coordinate === s.campaign.hex) ?? null, adjacent = sorted.filter(h => h.distance === 1).map(h => ({ ...h, direction: h.firstDirection })), nearby = sorted.filter(h => h.distance > 1);
     const routes = (s.journey?.log ?? []).filter(l => l.kind === 'travel' && (hexes.has(l.before.hex) || hexes.has(l.after.hex))).slice(-4).map(l => ({ id: l.id, from: l.before.hex, to: l.after.hex, date: l.before.date, quarter: l.before.quarter, afterDate: l.after.date, afterQuarter: l.after.quarter, summary: clip(l.summary, 360) }));
     const relevant = new Set([...hexes, ...routes.map(r => r.from)]), query = norm(options.query ?? '');
     const memoryPriority = (m: Memory) => (query.includes(norm(m.title)) ? 40 : 0) + (geographicMemoryHexes(s,m).some(h => relevant.has(h)) ? 20 : 0) + (geographic(m) ? 5 : 0) + m.importance;
     const localMemories = memories.filter(m => geographic(m) || m.category === 'NPC' || m.category === 'Quest').filter(m => geographicMemoryHexes(s,m).some(h => relevant.has(h)) || geographicMemoryHexes(s,m).length === 0 && m.importance >= 3 || query.includes(norm(m.title))).sort((a, b) => memoryPriority(b) - memoryPriority(a) || cmp(a.id, b.id)).slice(0, 8);
-    const knownLocations = (s.locations ?? []).filter(l => relevant.has(l.hex)).sort((a, b) => cmp(a.id, b.id)).slice(0, 10).map(l => ({ id: l.id, name: clip(l.name, 100), type: l.type, hex: l.hex, status: l.status, knowledgeKind: l.status === 'Rumored' ? 'rumor' : 'recorded location', notes: clip(l.notes, 260) }));
-    const discoveries = (s.discoveries ?? []).filter(d => relevant.has(d.coordinate)).sort((a, b) => cmp(a.coordinate + a.title, b.coordinate + b.title)).slice(0, 6).map(d => ({ hex: d.coordinate, title: clip(d.title, 100), summary: clip(d.text, 240), knowledgeKind: 'recorded discovery' }));
+    const knownLocations = (s.locations ?? []).filter(l => relevant.has(l.hex)).sort((a, b) => cmp(a.id, b.id)).slice(0, 10).map(l => ({ id: l.id, name: clip(l.name, 100), origin:'campaign-established', type: l.type, hex: l.hex, status: l.status, knowledgeKind: l.status === 'Rumored' ? 'rumor' : 'recorded location', notes: clip(l.notes, 260) }));
+    const discoveries = (s.discoveries ?? []).filter(d => relevant.has(d.coordinate)).sort((a, b) => cmp(a.coordinate + a.title, b.coordinate + b.title)).slice(0, 6).map(d => ({ hex: d.coordinate, title: clip(d.title, 100), summary: clip(d.text, 240), origin:'campaign-established', knowledgeKind: 'recorded discovery' }));
     const associations = localMemories.filter(m => m.category === 'NPC').slice(0, 4).map(m => ({ id: m.id, name: clip(m.title, 100), recordedHexes: m.hexIds.filter(h => relevant.has(h)).slice(0, 4), associatedNpcIds: m.npcIds.slice(0, 4), summary: clip(m.summary, 240), knowledgeKind: m.knowledgeKind ?? 'unclassified', policy: 'Recorded association, not proof of current presence.' }));
     const sitePositionKnown = (m:Memory) => norm(s.campaign.location)===norm(m.title) || (s.locations??[]).some(l=>norm(l.name)===norm(m.title)) || (s.discoveries??[]).some(d=>norm(d.title)===norm(m.title));
     const narrativePosition = (m:Memory) => m.provenance?.generatedBy==='shared-gm' && ['Location','Rumor'].includes(m.category) && !sitePositionKnown(m);
-    const accounts = localMemories.filter(m => m.category !== 'NPC').map(m => ({ id: m.id, title: clip(m.title, 100), hexes: geographicMemoryHexes(s,m).filter(h => relevant.has(h)).slice(0,4), positionPolicy:narrativePosition(m)?'Historical narration recorded the account at a hex; the site coordinate remains unestablished.':'Explicit recorded association; not proof of discovery.', knowledgeKind: m.knowledgeKind ?? (m.category === 'Rumor' ? 'rumor' : 'unclassified'), category: m.category, summary: clip(m.summary, 320), status: m.status }));
+    const accounts = localMemories.filter(m => m.category !== 'NPC').map(m => ({ id: m.id, title: clip(m.title, 100), hexes: geographicMemoryHexes(s,m).filter(h => relevant.has(h)).slice(0,4), positionPolicy:narrativePosition(m)?'Historical narration recorded the account at a hex; the site coordinate remains unestablished.':'Explicit recorded association; not proof of discovery.', knowledgeKind: m.knowledgeKind ?? (m.category === 'Rumor' ? 'rumor' : 'unclassified'), category: m.category, summary: clip(m.summary, 320), geography:m.geography?{...m.geography,introduction:{...m.geography.introduction,excerpt:clip(m.geography.introduction.excerpt,240)},classification:minorFeatureOrigin(m),source:m.source}:undefined, status: m.status }));
     const journal = s.journal.filter(j => j.knowledge?.visibility !== 'GM Only' && j.knowledge?.review !== 'archived' && (j.knowledge?.hex && relevant.has(j.knowledge.hex) || localMemories.some(m => j.knowledge?.memoryIds.includes(m.id)))).slice(-3).map(j => ({ id: j.id, title: clip(j.title, 100), hex: j.knowledge?.hex, summary: clip(j.text, 240) }));
     const shorelineMap = new Map<string, {
         landHex: string;
@@ -156,7 +159,7 @@ export function geographicContext(repo: SqliteCampaignRepository, id: string, op
             shorelineMap.set(land.coordinate + '|' + w.coordinate, { landHex: land.coordinate, waterHex: w.coordinate, basis: 'Recorded adjacent land/water terrain; no crossing or sightline implied' });
         }
     const w = currentWeather(s), weather = { status: s.environment?.weatherStatus ?? 'legacy', id: w?.id ?? null, description: clip(w?.description ?? s.campaign.weather, 300), wind: w?.wind ? clip(w.wind, 100) : null, precipitation: w?.precipitation ? clip(w.precipitation, 100) : null, temperature: w?.temperature ? clip(w.temperature, 100) : null, effects: w?.effects.slice(0, 4).map(e => clip(e, 120)) ?? [], modifiers: w?.modifiers.slice(0, 8) ?? [], provenance: w?.provenance ?? 'legacy campaign display', recordedDate: w?.date ?? null, policy: 'No weather generated or changed. Visibility/sightlines are not inferred from terrain alone.' };
-    const result = { version: 1, audience: 'narrator-public', radius, current, adjacent, nearby, shorelines: [...shorelineMap.values()].slice(0, 12), known: { locations: knownLocations, discoveries, accounts, npcAssociations: associations, routes, journal }, calendar: calendarView(s), weather, season: calendarView(s).season, truncated: false, policy: 'Current/adjacent terrain is map truth, not automatic sight or site discovery. Radius distance is shortest recorded adjacency, not a hiking allowance. Paths are possible graph routes; existing journey rules decide access/time. Rumored locations and unlocated accounts remain uncertain. No invented coordinates for unlocated leads, bridges, settlements or visits. Minor atmospheric fiction creates no mapped fact. GM-only sites are absent from this projection.' };
+    const result = { version: 2, audience: 'narrator-public', radius, current, adjacent, nearby, shorelines: [...shorelineMap.values()].slice(0, 12), known: { sourceEvidence:geographicSourceAudit(repo,id,options.query??'',[...hexes]), locations: knownLocations, discoveries, accounts, npcAssociations: associations, routes, journal }, calendar: calendarView(s), weather, season: calendarView(s).season, truncated: false, policy: 'Current/adjacent terrain is map truth, not automatic sight or site discovery. Radius distance is shortest recorded adjacency, not a hiking allowance. Paths are possible graph routes; existing journey rules decide access/time. Rumored locations and unlocated accounts remain uncertain. No invented coordinates for unlocated leads, bridges, settlements or visits. Minor atmospheric fiction creates no mapped fact. GM-only sites are absent from this projection.' };
     // Deterministic hard budget; preserve the current hex and all immediate exits.
     while (Buffer.byteLength(JSON.stringify(result)) > GEOGRAPHY_CONTEXT_BYTES) {
         result.truncated = true;
@@ -166,6 +169,8 @@ export function geographicContext(repo: SqliteCampaignRepository, id: string, op
             result.known.accounts.pop();
         else if (result.known.discoveries.length)
             result.known.discoveries.pop();
+        else if (result.known.sourceEvidence.length)
+            result.known.sourceEvidence.pop();
         else if (result.known.journal.length)
             result.known.journal.pop();
         else if (result.known.locations.length)
@@ -223,7 +228,7 @@ export function geographicDisclosureConflict(repo: SqliteCampaignRepository, id:
     const text = norm(JSON.stringify(reply)), privacy = geographicPrivacy(repo, id);
     if (privacy.blocked.some(n => text.includes(n)))
         return 'The response disclosed an unrevealed geographic identity. It was withheld; no discovery, Journal entry or image association was recorded.';
-    return geographicGroundingConflict(repo, id, reply);
+    return geographicProvenanceConflict(repo,id,reply as Parameters<typeof geographicProvenanceConflict>[2]) ?? geographicGroundingConflict(repo, id, reply);
 }
 function geographicGroundingConflict(repo: SqliteCampaignRepository, id: string, reply: unknown) {
     const r = reply as {

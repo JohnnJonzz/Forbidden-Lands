@@ -1,3 +1,4 @@
+import {captureMinorFeature,geographicRecallQuery} from '../geography/features';
 import {simpleMode} from "./simple-mode";
 import {repeatedJournal,historicalRecall,supportedAccount} from "./living-continuity";
 import { randomUUID } from "node:crypto";
@@ -125,6 +126,7 @@ export function captureKnowledge(
   const player = s.messages.find((m) => m.id === turn && m.role === "player");
   const living=simpleMode(repo,id);
   if(living&&historicalRecall(player?.text??'')){input.memories=[];input.journal=undefined;}
+  if(living&&geographicRecallQuery(player?.text??'')&&input.memories.some(m=>m.geography)){if(input.memories.every(m=>m.geography))input.journal=undefined;input.memories=input.memories.filter(m=>!m.geography);}
 
   const evidence = (e: { source: "reply" | "player"; excerpt: string }) => {
     const source = e.source === "reply" ? reply : player;
@@ -132,7 +134,7 @@ export function captureKnowledge(
   };
   const store = new SqliteMemoryRepository(repo),
     ids: string[] = [];
-  let evidenceRejected = 0;
+  let evidenceRejected = 0,minorCreated=0,minorReused=0;
   for (const m of input.memories) {
     const source = evidence(m.evidence);
     if (
@@ -140,6 +142,12 @@ export function captureKnowledge(
       m.characterIds.some((c) => !s.characters.some((ch) => ch.id === c))
     ) {
       evidenceRejected++;
+      continue;
+    }
+    if(living&&m.geography){
+      const feature=captureMinorFeature(repo,id,s,run,m,source,input.geographyClaims);
+      if(feature){ids.push(feature.memory.id);if(feature.created)minorCreated++;else minorReused++;}
+      else evidenceRejected++;
       continue;
     }
     // A claim or suspicion is never silently promoted by automatic capture.
@@ -194,6 +202,8 @@ export function captureKnowledge(
         store.review(id,memory.id,memory.revision,'approve','New evidence-backed narrative identity; no mechanics or existing canon changed.');
     }
   }
+  // Repeating a known feature is not a new discovery. Distinct later events can still be Journaled.
+  if(!minorCreated&&input.memories.length&&input.memories.every(m=>!!m.geography)&&(!minorReused||input.journal?.significance==='discovery'))input.journal=undefined;
   let journalId: string | null = null;
   if(living&&input.journal){const source=evidence(input.journal.evidence);if(source&&!supportedAccount(input.journal.text,source.text)){evidenceRejected++;input.journal=undefined;}}
   if (input.journal && !evidence(input.journal.evidence)) evidenceRejected++;

@@ -1,3 +1,4 @@
+import {minorFeatureProposalSchema,geographicClaimSchema} from './geographic-provenance';
 import {chronicleProvenanceSchema} from "./chronicle-provenance";
 import { z } from "zod";
 import { memoryCategories, knowledgeKinds } from "./memory-taxonomy";
@@ -19,10 +20,12 @@ export const significanceSchema = z.enum([
 ]);
 export const captureSchema = z
   .object({
+    geographyClaims:z.array(geographicClaimSchema).max(4).optional(),
     memories: z
       .array(
         z
           .object({
+            geography:minorFeatureProposalSchema.optional(),
             title: z.string().min(1).max(160),
             summary: z.string().min(1).max(4000),
             category: z.enum(memoryCategories),
