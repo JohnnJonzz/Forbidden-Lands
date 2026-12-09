@@ -1,3 +1,5 @@
+import {geographicPrivacy,geographicMemoryHexes} from '../geography/context';
+import {simpleMode} from './simple-mode';
 import {accessSync,constants} from 'node:fs';
 import {join,dirname} from 'node:path';
 import type {SqliteCampaignRepository} from '../sqlite';
@@ -13,9 +15,9 @@ const generic=new Set(['the','and','old','ancient','forest','dark','village','lo
 export const visualSceneKey=(s:Session)=>s.campaign.hex+'|'+s.campaign.location;
 export interface VisualEntity {id:string;name:string;description:string;kind:'npc'|'location';hex?:string;status:string}
 export function visualEntities(repo:SqliteCampaignRepository,id:string):VisualEntity[]{
- const s=repo.get(id)!.session;
- const records=new SqliteMemoryRepository(repo).list(id,false).filter(m=>m.status!=='archived'&&['NPC','Location'].includes(m.category)&&!m.targetMemoryId);
- const entities:VisualEntity[]=records.map(m=>({id:m.id,name:m.title,description:m.summary,kind:m.category==='NPC'?'npc':'location',hex:m.hexIds[0],status:m.status}));
+ const s=repo.get(id)!.session,strict=simpleMode(repo,id);
+ const records=new SqliteMemoryRepository(repo).list(id,false).filter(m=>m.status!=='archived'&&['NPC','Location'].includes(m.category)&&!m.targetMemoryId&&(!strict||m.category!=='Location'||['approved','corrected'].includes(m.status)));
+ const entities:VisualEntity[]=records.map(m=>({id:m.id,name:m.title,description:m.summary,kind:m.category==='NPC'?'npc':'location',hex:strict?geographicMemoryHexes(s,m)[0]:m.hexIds[0],status:m.status}));
  for(const l of s.locations??[])entities.push({id:l.id,name:l.name,description:l.notes,kind:'location',hex:l.hex,status:l.status});
  // Existing Phase 7.3 inhabitants already have stable IDs; do not copy their
  // GM-only ruler/problem characteristics into this public candidate description.
@@ -34,7 +36,8 @@ function assets(repo:SqliteCampaignRepository,id:string){
  try {
  const database=repo.db.prepare('PRAGMA database_list').all().find(r=>r.name==='main');
  const directory=process.env.RAVENLAND_IMAGE_DIR??(process.env.RAVENLAND_PHASE7_PROFILE?requireProfile(repo).images:database?.file?join(dirname(String(database.file)),'images'):defaultImageDirectory());
- return (repo.db.prepare('SELECT c.image_id id,c.name,c.category FROM campaign_images c JOIN image_assets a ON a.id=c.image_id WHERE c.campaign_id=? ORDER BY c.image_id').all(id) as unknown as Asset[]).filter(a=>{if(!/^[a-f0-9]{64}$/.test(a.id))return false;try{accessSync(join(directory,a.id+'.webp'),constants.R_OK);return true;}catch{return false;}});
+ const blocked=simpleMode(repo,id)?geographicPrivacy(repo,id).blocked:[];
+ return (repo.db.prepare('SELECT c.image_id id,c.name,c.category FROM campaign_images c JOIN image_assets a ON a.id=c.image_id WHERE c.campaign_id=? ORDER BY c.image_id').all(id) as unknown as Asset[]).filter(a=>{if(blocked.some(n=>a.name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').includes(n)))return false;if(!/^[a-f0-9]{64}$/.test(a.id))return false;try{accessSync(join(directory,a.id+'.webp'),constants.R_OK);return true;}catch{return false;}});
  }catch{return [] as Asset[];}
 }
 function contradictory(a:string,b:string){

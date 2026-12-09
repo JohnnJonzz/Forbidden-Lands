@@ -143,7 +143,8 @@ export function captureKnowledge(
       continue;
     }
     // A claim or suspicion is never silently promoted by automatic capture.
-    const kind = living&&m.knowledgeKind==='fact'&&source.role==='player'?'claim':
+    const recordedSite=living&&m.category==='Location'?s.locations?.find(l=>l.status!=='Rumored'&&l.name.toLowerCase()===m.title.toLowerCase()):undefined;
+    const kind = living&&['Location','Rumor'].includes(m.category)&&!recordedSite&&m.knowledgeKind!=='secret'?'rumor':living&&m.knowledgeKind==='fact'&&source.role==='player'?'claim':
       m.knowledgeKind === "fact" &&
       /\b(claims|alleges|says|suspects|believes|rumou?r)\b/i.test(m.summary)
         ? /suspects|believes/i.test(m.summary)
@@ -159,7 +160,7 @@ export function captureKnowledge(
       importance: m.importance,
       characterIds: living&&m.category==='NPC'?[]:m.characterIds,
       npcIds: m.npcIds,
-      hexIds: living?[s.campaign.hex]:[],
+      hexIds: living?(['Location','Rumor'].includes(m.category)?(recordedSite?[recordedSite.hex]:[]):[s.campaign.hex]):[],
       faction: "",
       quest: "",
       storyState: "active",
@@ -189,7 +190,7 @@ export function captureKnowledge(
       ids.push(memory.id);
       // New NPC/site identity can be established by actual successful narration,
       // without a per-turn review chore. Never auto-edit existing/locked canon.
-      if(living&&['NPC','Location'].includes(m.category)&&!memory.targetMemoryId&&memory.status==='proposed'&&kind!=='secret'&&source.role==='gm'&&source.text.includes(m.summary)&&source.text.toLowerCase().includes(m.title.toLowerCase())&&!memory.canonWarnings?.length)
+      if(living&&(m.category==='NPC'||m.category==='Location'&&!!recordedSite)&&!memory.targetMemoryId&&memory.status==='proposed'&&kind!=='secret'&&source.role==='gm'&&source.text.includes(m.summary)&&source.text.toLowerCase().includes(m.title.toLowerCase())&&!memory.canonWarnings?.length)
         store.review(id,memory.id,memory.revision,'approve','New evidence-backed narrative identity; no mechanics or existing canon changed.');
     }
   }

@@ -1,3 +1,4 @@
+import {redactGeographicContext,geographicDisclosureConflict} from '../geography/context';
 import {prepareJourney,journeyContext,journeyMapContext,journeyAuthority} from "./conversational-journey";
 import {visualContext, selectVisual, manualVisual} from "./living-visuals";
 import {attachedChatRolls} from "./chat-rolls";
@@ -308,7 +309,7 @@ export function gmContext(
     simpleMode: simpleMode(repo,id),
     ...(simpleMode(repo,id) ? {worldState:worldContext(repo,id,query)} : {}),
     ...(living?{livingWorld:living,availableImages:living.availableImages}:{}),
-    mapContext: simpleMode(repo,id) ? journeyMapContext(repo,id) : undefined,
+    mapContext: simpleMode(repo,id) ? journeyMapContext(repo,id,query) : undefined,
     journeyAuthority:simpleMode(repo,id)?journeyAuthority(repo,id,testRun(repo,id)!.id):undefined,
     journey: simpleMode(repo,id) ? journeyContext(repo,id,testRun(repo,id)!.id) : undefined,
     conversation: repo
@@ -1207,7 +1208,7 @@ export async function sharedConverse(
     retrievalStatus = "unavailable";
   }
   const narrative = await runSharedGM(
-    {
+    redactGeographicContext(repo,c.campaignId,{
       ...gmContext(repo, c.campaignId, state, c.text),
       input: c.text,
       references,
@@ -1217,9 +1218,10 @@ export async function sharedConverse(
       worldTransition,
       journeyTransition,
       attachedRolls,
-    },
+    }),
     c.operationId,
     narrator,
+    simple?(reply)=>geographicDisclosureConflict(repo,c.campaignId,reply):undefined,
   );
   const text = narrative.reply?.text ?? (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
   const providerError = narrative.error && worldTransition ? {...narrative.error,message:text} : narrative.error;

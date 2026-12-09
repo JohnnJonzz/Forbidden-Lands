@@ -1,3 +1,4 @@
+import {geographicContext} from '../geography/context';
 import type { SqliteCampaignRepository } from '../sqlite';
 import type { Session } from '../../lib/types';
 import { requireCharacterAccess, type CharacterPrincipal } from '../character-access';
@@ -65,10 +66,8 @@ function neighbors(store: SqliteMapStore, from: string) {
     return store.edges().filter(([x]) => x === from).flatMap(([, b]) => { const h = store.lookup(b); return h ? [{ direction: directionBetween(a, h), hex: h }] : []; });
 }
 function known(s: Session, hex: string) { return (s.locations ?? []).filter(l => l.hex === hex).map(l => ({ id: l.id, name: l.name, status: l.status, notes: l.notes.slice(0, 900) })); }
-function publicHex(s: Session, h: GeoHex) { return { coordinate: h.coordinate, terrain: h.terrain, region: h.region, routes: h.routes, waterways: h.waterways, locations: known(s, h.coordinate), description: known(s, h.coordinate).filter(l => l.status !== 'Rumored').map(l => l.notes).join('\n').slice(0, 1600) }; }
-export function journeyMapContext(repo: SqliteCampaignRepository, id: string) {
-    const s = repo.get(id)!.session, store = new SqliteMapStore(repo), h = store.lookup(s.campaign.hex);
-    return { current: h ? publicHex(s, h) : null, adjacent: neighbors(store, s.campaign.hex).map(n => ({ direction: n.direction, ...publicHex(s, n.hex) })), weather: s.campaign.weather, season: campaignSeason(s), policy: 'Structured terrain and recorded known locations govern. An empty description means none is authored. Unregistered printed features and private GM notes are deliberately withheld; adjacent records are route facts, not discoveries.' };
+export function journeyMapContext(repo: SqliteCampaignRepository, id: string, query = "") {
+ return geographicContext(repo,id,{query});
 }
 // Bind at roll creation, never retroactively from player-written numbers or prose.
 export function journeyRollConsumed(repo: SqliteCampaignRepository, id: string, run: string, rollId: string) { return history(repo, id, run).some(h => h.journey.rollIds.includes(rollId)); }
