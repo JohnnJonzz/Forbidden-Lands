@@ -224,11 +224,11 @@ export function redactGeographicContext(repo: SqliteCampaignRepository, id: stri
     };
     return scrub(value);
 }
-export function geographicDisclosureConflict(repo: SqliteCampaignRepository, id: string, reply: unknown) {
+export function geographicDisclosureConflict(repo: SqliteCampaignRepository, id: string, reply: unknown, query = "") {
     const text = norm(JSON.stringify(reply)), privacy = geographicPrivacy(repo, id);
     if (privacy.blocked.some(n => text.includes(n)))
         return 'The response disclosed an unrevealed geographic identity. It was withheld; no discovery, Journal entry or image association was recorded.';
-    return geographicProvenanceConflict(repo,id,reply as Parameters<typeof geographicProvenanceConflict>[2]) ?? geographicGroundingConflict(repo, id, reply);
+    return geographicProvenanceConflict(repo,id,reply as Parameters<typeof geographicProvenanceConflict>[2],query) ?? geographicGroundingConflict(repo, id, reply);
 }
 function geographicGroundingConflict(repo: SqliteCampaignRepository, id: string, reply: unknown) {
     const r = reply as {

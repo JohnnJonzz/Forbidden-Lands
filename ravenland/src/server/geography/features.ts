@@ -5,6 +5,7 @@ import type { KnowledgeCapture } from '../../lib/campaign-knowledge';
 import type { SqliteCampaignRepository } from '../sqlite';
 import type { GeoHex } from '../../lib/map/types';
 import { SqliteMemoryRepository } from '../ai/memory';
+export const GEOGRAPHIC_VALIDATOR_VERSION = 'geographic-attribution-v2';
 const norm = (v: string) => v.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const words = (v: string) => norm(v).split(' ').filter(w => w.length > 2 && !['the', 'and', 'small', 'narrow', 'local', 'minor', 'distinctive'].includes(w));
 const supports = (text: string, feature: string) => words(feature).length > 0 && words(feature).every(w => norm(text).includes(w));
@@ -81,27 +82,39 @@ function mappedSupport(repo: SqliteCampaignRepository, id: string, feature: stri
     }
     return mapRecords(repo).filter(h => hex ? h.coordinate === hex : local.has(h.coordinate)).some(h => {
         const fields = { terrain: h.terrain ? [h.terrain] : [], routes: h.routes, waterways: h.waterways, printedFeatures: h.printedFeatures.filter(v => known.has(norm(v))) };
-        return Object.entries(fields).some(([key, values]) => (!field || field === key) && values.some(v => (!value || norm(v) === norm(value)) && supports(v, feature)));
+        return Object.entries(fields).some(([key, values]) => (!field || field === key) && values.some(v => {
+            if (['creek', 'stream', 'brook', 'pool', 'spring', 'river'].includes(norm(feature))) {
+                if (key === 'routes' || key === 'terrain' && norm(feature) !== 'river')
+                    return false;
+                if (key === 'printedFeatures' && (/\b(?:village|castle|ruins?|road|town)\b/i.test(v) || !new RegExp('\\b' + norm(feature) + '\\b', 'i').test(v)))
+                    return false;
+            }
+            return (!value || norm(v) === norm(value)) && supports(v, feature);
+        }));
     });
 }
 // Only original direct dialogue supports an NPC quote; retrospective narration is not dialogue.
+function retrospectiveSpeech(text: string, index: number) { const prefix = text.slice(Math.max(text.lastIndexOf('.', index - 1), text.lastIndexOf('\n', index - 1), text.lastIndexOf(';', index - 1)) + 1, index); return /\b(?:recall|remember|previously|earlier|according to|had said|were told|account of)\b/i.test(prefix); }
 function directDialogue(text: string, name: string, feature: string, quote?: string) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const pattern = new RegExp('\\b' + escaped + '\\s+(?:says|said|tells? (?:you|the party)|replies|answers|warns|explains|whispers|adds)[,:]?\\s*["“]([^"”]+)["”]', 'gi');
     for (const m of text.matchAll(pattern))
-        if (supports(m[1], feature) && (!quote || m[1].includes(quote)))
+        if (!retrospectiveSpeech(text, m.index!) && supports(m[1], feature) && (!quote || m[1].includes(quote)))
             return m[1];
     // Explicit present-tense reported dialogue is also an original utterance. A retrospective
     // assertion that the NPC previously spoke remains insufficient evidence.
     const reported = new RegExp('\\b' + escaped + '\\s+(?:says|claims|states|tells? (?:you|the party)|explains|warns|points out)[,:]?\\s+(?:that\\s+)?([^\\n.!?]+[.!?]?)', 'gi');
     for (const match of text.matchAll(reported))
-        if (!/\b(?:earlier|previously|before|had said|already mentioned)\b/i.test(match[1]) && supports(match[1], feature) && (!quote || match[1].includes(quote)))
+        if (!retrospectiveSpeech(text, match.index!) && !/\b(?:earlier|previously|before|had said|already mentioned)\b/i.test(match[1]) && supports(match[1], feature) && (!quote || match[1].includes(quote)))
             return match[1];
     return null;
 }
+export function geographicNpcSpeech(repo: SqliteCampaignRepository, id: string, speaker: string, feature: string) {
+    const s = repo.get(id)!.session;
+    return s.messages.filter(m => m.role === 'gm' && m.provider !== 'application').flatMap(m => { const quote = directDialogue(m.text, speaker, feature); return quote ? [{ messageId: m.id, quote: quote.slice(0, 500) }] : []; });
+}
 function npcEvidence(repo: SqliteCampaignRepository, id: string, feature: string) {
-    const s = repo.get(id)!.session, npcs = publicRecords(repo, id).filter(m => m.category === 'NPC');
-    return npcs.flatMap(npc => s.messages.filter(m => m.role === 'gm' && m.provider !== 'application').flatMap(m => { const quote = directDialogue(m.text, npc.title, feature); return quote ? [{ npcId: npc.id, name: npc.title, messageId: m.id, quote: quote.slice(0, 500) }] : []; })).slice(-4);
+    return publicRecords(repo, id).filter(m => m.category === 'NPC').flatMap(npc => geographicNpcSpeech(repo, id, npc.title, feature).map(e => ({ npcId: npc.id, name: npc.title, ...e }))).slice(-4);
 }
 export function geographicSourceAudit(repo: SqliteCampaignRepository, id: string, query: string, hexes: string[]) {
     const s = repo.get(id)!.session, terms = [...new Set(query.match(/\b(?:creek|stream|clearing|spring|pool|trail|stones|forest|river|road)\b/gi)?.map(v => v.toLowerCase()) ?? [])].slice(0, 3);
@@ -110,7 +123,7 @@ export function geographicSourceAudit(repo: SqliteCampaignRepository, id: string
 export function geographicProvenanceConflict(repo: SqliteCampaignRepository, id: string, reply: {
     text: string;
     knowledge?: KnowledgeCapture;
-}) {
+}, query = "") {
     const s = repo.get(id)!.session, store = new SqliteMemoryRepository(repo);
     for (const m of reply.knowledge?.memories ?? [])
         if (m.geography) {
@@ -143,22 +156,59 @@ export function geographicProvenanceConflict(repo: SqliteCampaignRepository, id:
         else if (!npcEvidence(repo, id, claim.feature).some(e => e.npcId === ref.npcId && e.messageId === ref.messageId && e.quote.includes(ref.quote)))
             return 'The geographic NPC attribution is not supported by original saved dialogue. Treat it as unverified.';
     }
-    for (const sentence of reply.text.split(/[.!?;\n]+|\b(?:whereas|while|but)\b/i)) {
-        if (/\b(?:not|never|cannot|can.t|don.t|doesn.t|didn.t|unverified|unconfirmed|unknown|no evidence|no verified|not verified|isn.t|wasn.t|uncertain|whether|claims|alleges|rumou?r|reportedly)\b/i.test(sentence))
-            continue;
-        const named = [...publicRecords(repo, id), ...(reply.knowledge?.memories ?? [])].filter(m => m.geography && supports(sentence, m.title)).map(m => m.title);
-        const features = [...named, ...new Set(sentence.match(/\b(?:dark forest|creek|stream|clearing|spring|pool|trail|forest|river|road)\b/gi)?.map(v => v.toLowerCase()) ?? [])];
+    return geographicProseConflict(repo, id, reply, query);
+}
+export const geographicSubjectTerms = (text: string) => [...new Set(text.match(/\b(?:dark forest|creek|stream|brook|clearing|spring|pool|trail|stones|forest|river|road)\b/gi)?.map(v => v.toLowerCase()) ?? [])];
+function sourceDenied(clause: string, match: RegExpExecArray) {
+    const prefix = clause.slice(0, match.index), suffix = clause.slice(match.index + match[0].length);
+    return /\b(?:cannot|can.t|could not|unable to)\s+(?:verify|confirm|establish|find|prove)\b[^;.!?]*$/i.test(prefix)
+        || /\b(?:no|without)\s+(?:verified |supporting |reliable )?(?:evidence|proof|confirmation)\b[^;.!?]*$/i.test(prefix)
+        || /\b(?:unverified|unconfirmed|uncertain|rumou?r|claims|alleges)\b[^;.!?]*$/i.test(prefix)
+        || /\b(?:not|never|isn.t|wasn.t|weren.t)(?:\s+(?:confirmed|verified|supported|recorded|mentioned|described|included|shown|mapped|present|listed))?(?:\s+(?:on|in|from|by|as|a|an|the|your|our|campaign|official|printed))*\s*$/i.test(prefix)
+        || /\b(?:no|without)\s+(?:verified |reliable )?$/i.test(prefix)
+        || /^\s+(?:(?:is|are|was|were|remains?|seems?)\s+)?(?:unverified|unconfirmed|uncertain|unknown|not (?:verified|confirmed|established|supported|recorded))\b/i.test(suffix)
+        || /^\s+(?:no|neither|not any|none)\b/i.test(suffix)
+        || /^\s+(?:does|did)\s+not\s+(?:mention|describe|include|confirm|support|verify)\b/i.test(suffix);
+}
+function establishedFeature(repo: SqliteCampaignRepository, id: string, feature: string) {
+    const s = repo.get(id)!.session;
+    if (s.locations?.some(l => l.status !== 'Rumored' && supports(l.name + ' ' + l.notes, feature)) || s.discoveries?.some(d => supports(d.title + ' ' + d.text, feature)))
+        return true;
+    return publicRecords(repo, id).some(m => m.geography?.precision === 'hex' && m.knowledgeKind === 'fact' && supports(m.title + ' ' + m.summary, feature) && s.messages.some(message => message.id === (m.geography!.confirmation ?? m.geography!.introduction).messageId && message.role === 'gm' && message.provider !== 'application' && message.text.includes((m.geography!.confirmation ?? m.geography!.introduction).excerpt)));
+}
+function geographicProseConflict(repo: SqliteCampaignRepository, id: string, reply: {
+    text: string;
+    knowledge?: KnowledgeCapture;
+}, query: string) {
+    const s = repo.get(id)!.session, records = publicRecords(repo, id);
+    let antecedents = geographicSubjectTerms(query);
+    for (const clause of reply.text.split(/[.!?;\n]+|\b(?:whereas|while|but|however|yet)\b|,\s*(?:and\s+)?(?=(?:your|our|the)\s+(?:campaign\s+)?map\b)/i)) {
+        const named = [...records, ...(reply.knowledge?.memories ?? [])].filter(m => m.geography && supports(clause, m.title)).map(m => m.title);
+        const mentioned = [...named, ...geographicSubjectTerms(clause)];
+        if (mentioned.length)
+            antecedents = mentioned;
+        const features = mentioned.length ? mentioned : antecedents;
+        const map = /\b(?:maps?\s+(?:(?:explicitly|indeed|clearly|actually|already|also|specifically|definitely)\s+){0,4}(?:includes?|shows?|confirms?|records?|marks?|says?|depicts?|lists?|contains?|supports?)|(?:on|from|by|in|according to)\s+(?:the |your |our )?(?:campaign |official |printed )?map|mapped|printed waterway)\b/i.exec(clause);
+        const recordClaim = /\b(?:confirmed|verified|corroborated|supported)\s+(?:(?:also|independently|explicitly)\s+)*(?:by|in|through)\s+(?:both )?(?:the |your |our )?(?:campaign|journey|journal|memory)(?:\s+(?:and|or)\s+(?:campaign|journey|journal|memory))?\s+(?:records?|accounts?|history|entries|memories)\b|\bverified geographic landmark\b/i.exec(clause);
+        const speakers = new Set(records.filter(m => m.category === 'NPC' && norm(clause).includes(norm(m.title))).map(m => m.title));
+        for (const match of clause.matchAll(/\b([A-Z][\p{L}’-]+(?:\s+[A-Z][\p{L}’-]+){0,2})['’]s\s+(?:account|testimony|description|statement|dialogue|story)\b/gu))
+            speakers.add(match[1]);
+        for (const match of clause.matchAll(/\b([A-Z][\p{L}’-]+(?:\s+[A-Z][\p{L}’-]+){0,2})\s+(?:(?:had|previously|earlier|already|specifically)\s+)*(?:mentioned|described|told|said)\b/gu))
+            speakers.add(match[1]);
         for (const feature of features) {
-            if (/\b(?:earlier (?:narration|description|conversation)|previous (?:narration|description|conversation)|introduced (?:it )?earlier|as described before)\b/i.test(sentence) && !s.messages.some(message => message.role === 'gm' && message.provider !== 'application' && supports(message.text, feature)))
-                return 'That earlier geographic narration cannot be verified in saved conversation. Treat its history as unverified.';
-            if (/\b(?:map (?:shows|confirms|records|marks|says|depicts|lists)|(?:on|from|by|in|according to) (?:the )?(?:campaign |official |printed )?map|mapped|printed waterway)\b/i.test(sentence) && !(sentence.match(/\b[A-Z]{1,2}\d{2}\b/g) ?? [undefined]).every(hex => mappedSupport(repo, id, feature, hex)))
+            if (map && !sourceDenied(clause, map) && !(clause.match(/\b[A-Z]{1,2}\d{2}\b/g) ?? [undefined]).every(hex => mappedSupport(repo, id, feature, hex)))
                 return 'That feature is not verified by an actual map record. Describe it as GM-created or unverified instead of attributing it to the map.';
-            const attributed = /\b([A-Z][a-z]+)\s+(?:(?:had|previously|earlier|specifically|already)\s+)*(?:mentioned|described|told)\b/.exec(sentence);
-            if (attributed && !publicRecords(repo, id).some(m => m.category === 'NPC' && norm(sentence).includes(norm(m.title))))
-                return 'The attributed NPC source is not verified in available original records. Treat it as unverified.';
-            for (const npc of publicRecords(repo, id).filter(m => m.category === 'NPC'))
-                if (norm(sentence).includes(norm(npc.title)) && /\b(?:previously|earlier|already|mentioned|described|told|had said|specifically said)\b/i.test(sentence) && !directDialogue(sentence, npc.title, feature) && !npcEvidence(repo, id, feature).some(e => e.npcId === npc.id && (sentence.match(/\b(?:boundary|henge|ford|bridge|crossed|north|south|east|west)\b/gi) ?? []).every(detail => norm(e.quote).includes(detail.toLowerCase()))))
+            if (recordClaim && !sourceDenied(clause, recordClaim) && !establishedFeature(repo, id, feature))
+                return 'Prior AI assertions and journey receipts do not independently verify this geographic feature. Keep its source unverified or identify the original narration.';
+            for (const speaker of speakers) {
+                const escaped = speaker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const attribution = new RegExp('\\b' + escaped + "(?:['’]s\\s+(?:account|testimony|description|statement|dialogue|story)|\\s+(?:(?:had|previously|earlier|already|specifically)\\s+)*(?:mentioned|described|told|said))\\b", 'i').exec(clause);
+                if (attribution && !sourceDenied(clause, attribution) && !directDialogue(clause, speaker, feature) && !geographicNpcSpeech(repo, id, speaker, feature).some(e => (clause.match(/\b(?:boundary|henge|ford|bridge|crossed|north|south|east|west)\b/gi) ?? []).every(detail => norm(e.quote).includes(detail.toLowerCase()))))
                     return 'That earlier NPC statement cannot be verified in the original saved dialogue. Keep the attribution unverified.';
+            }
+            const historical = /\b(?:earlier (?:narration|description|conversation)|previous (?:narration|description|conversation)|introduced (?:it )?earlier|as described before)\b/i.exec(clause);
+            if (historical && !sourceDenied(clause, historical) && !s.messages.some(m => m.role === 'gm' && m.provider !== 'application' && supports(m.text, feature)))
+                return 'That earlier geographic narration cannot be verified in saved conversation. Treat its history as unverified.';
         }
     }
     return null;

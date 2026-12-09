@@ -1,3 +1,4 @@
+import {GEOGRAPHIC_VALIDATOR_VERSION,geographicSubjectTerms} from '../geography/features';
 import {redactGeographicContext,geographicDisclosureConflict} from '../geography/context';
 import {prepareJourney,journeyContext,journeyMapContext,journeyAuthority} from "./conversational-journey";
 import {visualContext, selectVisual, manualVisual} from "./living-visuals";
@@ -1207,8 +1208,7 @@ export async function sharedConverse(
   } catch {
     retrievalStatus = "unavailable";
   }
-  const narrative = await runSharedGM(
-    redactGeographicContext(repo,c.campaignId,{
+  const geographicModelContext = redactGeographicContext(repo,c.campaignId,{
       ...gmContext(repo, c.campaignId, state, c.text),
       input: c.text,
       references,
@@ -1218,11 +1218,20 @@ export async function sharedConverse(
       worldTransition,
       journeyTransition,
       attachedRolls,
-    }),
-    c.operationId,
-    narrator,
-    simple?(reply)=>geographicDisclosureConflict(repo,c.campaignId,reply):undefined,
-  );
+    });
+  const sourceFields=['mapContext','memories','journal','conversation','currentSituation','pendingMemories','rejectedKnowledge','knowledgePolicy','journey','journeyAuthority','journeyTransition','availableImages','livingWorld','worldState'] as const;
+  const model=geographicModelContext as any;
+  const sourceProjection=structuredClone(Object.fromEntries(sourceFields.map(key=>[key,key==='livingWorld'?{entities:model?.livingWorld?.entities}:key==='worldState'?{establishedLocations:model?.worldState?.establishedLocations,policy:model?.worldState?.policy}:model?.[key]])));
+  const geographicValidation={version:GEOGRAPHIC_VALIDATOR_VERSION,enabled:simple,invoked:false,contextSha256:digest(geographicModelContext),sourceProjectionSha256:digest(sourceProjection),sourceProjection,omittedFields:['private NPC/foundation context and sourcebook passages'],metadataClaims:null as unknown,subjectTerms:[] as string[],result:'not-run',reason:null as string|null,replySha256:null as string|null};
+  const narrative = await runSharedGM(geographicModelContext,c.operationId,narrator,simple?(reply)=>{
+    geographicValidation.invoked=true;
+    geographicValidation.subjectTerms=geographicSubjectTerms(reply.text);
+    geographicValidation.metadataClaims=reply.knowledge?.geographyClaims??null;
+    geographicValidation.replySha256=digest(reply.text);
+    const conflict=geographicDisclosureConflict(repo,c.campaignId,reply,c.text);
+    geographicValidation.result=conflict?'rejected':'accepted';geographicValidation.reason=conflict;
+    return conflict;
+  }:undefined);
   const text = narrative.reply?.text ?? (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
   const providerError = narrative.error && worldTransition ? {...narrative.error,message:text} : narrative.error;
   const requested = (narrative.reply?.rolls ?? []).filter((x) =>
@@ -1304,6 +1313,7 @@ export async function sharedConverse(
           requested,
           worldTransition,
           ...JSON.parse(String(repo.db.prepare("SELECT packet_json FROM phase7_shared_batches WHERE id=?").get(c.operationId)!.packet_json)),
+          geographicValidation,
           rulesEvidence: rules ? {requested:rules.requested,citations:rules.citations,missing:rules.missing} : undefined,
           providerError,
           knowledgeCapture,
