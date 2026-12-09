@@ -71,7 +71,7 @@ export function captureMinorFeature(repo: SqliteCampaignRepository, id: string, 
     return { memory: store.get(id, memory.id)!, created: true };
 }
 function mapRecords(repo: SqliteCampaignRepository) { return repo.db.prepare('SELECT public_data FROM geography_hexes ORDER BY coordinate').all().map(r => JSON.parse(String(r.public_data)) as GeoHex); }
-function mappedSupport(repo: SqliteCampaignRepository, id: string, feature: string, hex?: string, field?: string, value?: string) {
+export function mappedSupport(repo: SqliteCampaignRepository, id: string, feature: string, hex?: string, field?: string, value?: string) {
     const s = repo.get(id)!.session, known = new Set([...(s.locations ?? []).map(l => norm(l.name)), ...(s.discoveries ?? []).map(d => norm(d.title))]);
     const local = new Set([s.campaign.hex]);
     let front = [s.campaign.hex];
@@ -147,6 +147,10 @@ export function geographicProvenanceConflict(repo: SqliteCampaignRepository, id:
                     return 'A repeated unlocated rumor needs an accepted actual observation before it gains a hex.';
             }
         }
+    return geographicSourceAttributionConflict(repo, id, reply, query);
+}
+// Separate source assertions from privacy, discovery and feature-shape validation.
+export function geographicSourceAttributionConflict(repo: SqliteCampaignRepository, id: string, reply: { text: string; knowledge?: KnowledgeCapture }, query = "") {
     for (const claim of reply.knowledge?.geographyClaims ?? []) {
         const ref = claim.source;
         if (ref.kind === 'mapped') {

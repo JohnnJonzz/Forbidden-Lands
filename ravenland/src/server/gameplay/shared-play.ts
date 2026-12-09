@@ -1,4 +1,5 @@
-import {GEOGRAPHIC_VALIDATOR_VERSION,geographicSubjectTerms} from '../geography/features';
+import {GEOGRAPHIC_VALIDATOR_VERSION,geographicSubjectTerms,geographicSourceAttributionConflict} from '../geography/features';
+import { geographicClarificationRecovery } from '../geography/clarification';
 import {redactGeographicContext,geographicDisclosureConflict} from '../geography/context';
 import {prepareJourney,journeyContext,journeyMapContext,journeyAuthority} from "./conversational-journey";
 import {visualContext, selectVisual, manualVisual} from "./living-visuals";
@@ -1161,8 +1162,8 @@ export async function sharedConverse(
     throw Error("Conversation ID reused.");
   if (old)
     return {
-      status: old.status === "provider_error" ? "provider_error" : "planned",
-      providerError: JSON.parse(String(old.packet_json)).providerError ?? null,
+      status: old.status === "provider_error" && !JSON.parse(String(old.packet_json)).presentationRecovery ? "provider_error" : "planned",
+      providerError: JSON.parse(String(old.packet_json)).presentationRecovery ? null : JSON.parse(String(old.packet_json)).providerError ?? null,
       providerDiagnostics:
         JSON.parse(String(old.packet_json)).providerDiagnostics ?? null,
       text:
@@ -1223,6 +1224,7 @@ export async function sharedConverse(
   const model=geographicModelContext as any;
   const sourceProjection=structuredClone(Object.fromEntries(sourceFields.map(key=>[key,key==='livingWorld'?{entities:model?.livingWorld?.entities}:key==='worldState'?{establishedLocations:model?.worldState?.establishedLocations,policy:model?.worldState?.policy}:model?.[key]])));
   const geographicValidation={version:GEOGRAPHIC_VALIDATOR_VERSION,enabled:simple,invoked:false,contextSha256:digest(geographicModelContext),sourceProjectionSha256:digest(sourceProjection),sourceProjection,omittedFields:['private NPC/foundation context and sourcebook passages'],metadataClaims:null as unknown,subjectTerms:[] as string[],result:'not-run',reason:null as string|null,replySha256:null as string|null};
+  let recoverableAttribution = false;
   const narrative = await runSharedGM(geographicModelContext,c.operationId,narrator,simple?(reply)=>{
     geographicValidation.invoked=true;
     geographicValidation.subjectTerms=geographicSubjectTerms(reply.text);
@@ -1230,9 +1232,12 @@ export async function sharedConverse(
     geographicValidation.replySha256=digest(reply.text);
     const conflict=geographicDisclosureConflict(repo,c.campaignId,reply,c.text);
     geographicValidation.result=conflict?'rejected':'accepted';geographicValidation.reason=conflict;
+    recoverableAttribution=!!conflict && conflict===geographicSourceAttributionConflict(repo,c.campaignId,reply,c.text);
     return conflict;
   }:undefined);
-  const text = narrative.reply?.text ?? (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
+  const presentationRecovery = simple && recoverableAttribution && narrative.error?.code === 'geography_disclosure_conflict' && !worldTransition && !(journeyTransition as any)?.committed && !attachedRolls.length
+    ? geographicClarificationRecovery(repo,c.campaignId,c.text,model?.mapContext?.known?.sourceEvidence) : null;
+  const text = presentationRecovery?.text ?? narrative.reply?.text ?? (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
   const providerError = narrative.error && worldTransition ? {...narrative.error,message:text} : narrative.error;
   const requested = (narrative.reply?.rolls ?? []).filter((x) =>
     state.party.some((c) => c.id === x.characterId),
@@ -1257,7 +1262,7 @@ export async function sharedConverse(
       {
         id: randomUUID(),
         role: "gm",
-        author: narrative.error ? "AI GM service error" : "AI Game Master",
+        author: narrative.error && !presentationRecovery ? "AI GM service error" : "AI Game Master",
         provider: narrative.error
           ? "application"
           : narrator
@@ -1314,6 +1319,7 @@ export async function sharedConverse(
           worldTransition,
           ...JSON.parse(String(repo.db.prepare("SELECT packet_json FROM phase7_shared_batches WHERE id=?").get(c.operationId)!.packet_json)),
           geographicValidation,
+          presentationRecovery,
           rulesEvidence: rules ? {requested:rules.requested,citations:rules.citations,missing:rules.missing} : undefined,
           providerError,
           knowledgeCapture,
@@ -1329,8 +1335,8 @@ export async function sharedConverse(
     throw e;
   }
   return {
-    status: narrative.error ? "provider_error" : "planned",
-    providerError,
+    status: narrative.error && !presentationRecovery ? "provider_error" : "planned",
+    providerError: presentationRecovery ? null : providerError,
     providerDiagnostics: narrative.diagnostics,
     worldTransition,
     text,

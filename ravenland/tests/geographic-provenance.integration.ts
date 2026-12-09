@@ -119,7 +119,7 @@ test('unsupported map attribution and invented official origins are refused, whi
         const before = records(f)[0];
         for (const reply of [{ text: 'The campaign map confirms the creek east of camp.' }, { text: 'The creek is a printed waterway on the official map.' }, { text: 'The creek is recorded.', knowledge: { memories: [], geographyClaims: [{ feature: 'creek', source: { kind: 'mapped', hex: 'V09', field: 'waterways', value: 'Split Pine creek' } }] } }, { text: description, knowledge: knowledge(proposal(description, { geography: { kind: 'creek', extent: 'encountered', origin: 'mapped' } })) }]) {
             const result = await f.say('Was this creek actually on the map?', async () => reply as any);
-            assert.equal(result.status, 'provider_error');
+            assert.equal(result.status, (reply.knowledge as any)?.memories?.[0]?.geography?.origin ? 'provider_error' : 'planned');
         }
         await f.say('Explain its source accurately.', async () => ({ text: 'The creek was introduced in my description here. It is not confirmed as a printed waterway, and I cannot verify earlier NPC testimony.' }));
         assert.deepEqual(records(f)[0], before);

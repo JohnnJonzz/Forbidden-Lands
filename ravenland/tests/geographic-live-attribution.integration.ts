@@ -23,23 +23,33 @@ async function poisoned(f: Awaited<ReturnType<typeof setup>>) {
     }
     return messageId;
 }
-test('exact observed prose without optional metadata is rejected by the real conversation path, once, without state/capture changes', async () => {
+test('exact Q32 creek rejection recovers a truthful presentation once without state/capture changes', async () => {
     const f = await setup();
     try {
         await poisoned(f);
+        const q = state(f); q.campaign.hex = 'Q32'; save(f,q);
         const before = structuredClone(state(f)), memories = new SqliteMemoryRepository(f.repo).list(f.id, true);
         let calls = 0, context: any;
         assert.ok(geographicDisclosureConflict(f.repo, f.id, { text: observed }));
-        const c = f.command('Was the creek mapped, from Elda, or introduced during narration?');
+        const c = f.command('Was the creek east of Q32 mapped, from Elda, or introduced during narration?');
         const { sharedConverse } = await import('../src/server/gameplay/shared-play');
         const result = await sharedConverse(f.repo, c, f.principal, f.file, async (raw) => { calls++; context = raw; return { text: observed }; });
-        assert.equal(result.status, 'provider_error');
-        assert.equal(result.providerError!.code, 'geography_disclosure_conflict');
+        assert.equal(result.status, 'planned');
+        assert.equal(result.providerError, null);
+        assert.match(result.text, /cannot verify the creek in the available map records/);
+        assert.match(result.text, /cannot verify earlier NPC testimony/);
+        assert.match(result.text, /earlier GM narration/);
+        assert.ok(!result.text.includes('explicitly includes'));
+        assert.equal(state(f).messages.at(-1)!.provider, 'application');
         assert.equal(calls, 1);
         for (const key of ['campaign', 'characters', 'dice', 'locations', 'discoveries', 'environment', 'journey', 'journal'] as const)
             assert.deepEqual(state(f)[key], before[key]);
         assert.deepEqual(new SqliteMemoryRepository(f.repo).list(f.id, true), memories);
         const packet = JSON.parse(String(f.repo.db.prepare('SELECT packet_json FROM phase7_shared_batches WHERE id=?').get(c.operationId)!.packet_json)), trace = packet.geographicValidation;
+        assert.equal(packet.providerError.code, 'geography_disclosure_conflict');
+        assert.equal(packet.presentationRecovery.kind, 'geographic-provenance-clarification');
+        assert.equal(packet.providerDiagnostics.status, 'failed');
+        assert.equal(geographicDiagnostic(f.repo,f.id,{query:'creek',hex:'Q32',npc:'Elda',turn:c.operationId}).selectedTurn!.providerError.code,'geography_disclosure_conflict');
         assert.equal(trace.version, GEOGRAPHIC_VALIDATOR_VERSION);
         assert.equal(trace.enabled, true);
         assert.equal(trace.invoked, true);
@@ -50,7 +60,8 @@ test('exact observed prose without optional metadata is rejected by the real con
         assert.equal(trace.sourceProjectionSha256, createHash('sha256').update(JSON.stringify(trace.sourceProjection)).digest('hex'));
         assert.ok(trace.sourceProjection.conversation.some((m: any) => m.text.includes('You recall Elda said')));
         assert.deepEqual(trace.sourceProjection.mapContext.known.sourceEvidence.find((e: any) => e.feature === 'creek').npcDialogue, []);
-        await sharedConverse(f.repo, c, f.principal, f.file, async () => { throw Error('duplicate call'); });
+        const replay = await sharedConverse(f.repo, c, f.principal, f.file, async () => { throw Error('duplicate call'); });
+        assert.equal(replay.text,result.text); assert.equal(replay.status,'planned'); assert.equal(replay.providerError,null);
         assert.equal(calls, 1);
     }
     finally {
@@ -132,4 +143,31 @@ test('diagnostic is read-only, marks legacy missing evidence unknown, and execut
     finally {
         f.close();
     }
+});
+test('clarification recovery is text only, evidence scoped, and unavailable for unrelated requests', async () => {
+    const f = await setup();
+    try {
+        const {geographicClarificationRecovery: recover} = await import('../src/server/geography/clarification');
+        const audit = () => geographicSourceAudit(f.repo,f.id,'creek',['V09']);
+        for (const q of ['Describe the creek.', 'Was the creek mapped? Then move east.', 'Was the creek or river mapped?', 'Fix my sheet.'])
+            assert.equal(recover(f.repo,f.id,q,audit()),null,q);
+        const missing = recover(f.repo,f.id,'Was the creek on the map?',audit())!;
+        assert.ok(missing); assert.match(missing.text,/cannot verify an earlier GM description/);
+        const h=f.store.lookup('V09')!;h.routes=['Creek Road'];
+        f.repo.db.prepare('UPDATE geography_hexes SET public_data=? WHERE coordinate=?').run(JSON.stringify(h),'V09');
+        assert.match(recover(f.repo,f.id,'Was the creek mapped?',audit())!.text,/cannot verify the creek in the available map records/);
+        h.waterways=['Winding creek'];
+        f.repo.db.prepare('UPDATE geography_hexes SET public_data=? WHERE coordinate=?').run(JSON.stringify(h),'V09');
+        assert.match(recover(f.repo,f.id,'Was the creek mapped?',audit())!.text,/Winding creek at V09/);
+        await poisoned(f);
+        const s=state(f); s.messages.push({id:randomUUID(),role:'gm',provider:'mock',author:'GM',text:'Elda says, "Follow the winding creek east."'});save(f,s);
+        assert.match(recover(f.repo,f.id,'Was the creek mentioned earlier?',audit())!.text,/Original saved NPC dialogue/);
+        h.waterways=[]; f.repo.db.prepare('UPDATE geography_hexes SET public_data=? WHERE coordinate=?').run(JSON.stringify(h),'V09');
+        const failed=await f.say('Describe the creek.',async()=>({text:observed}));
+        assert.equal(failed.status,'provider_error');
+        const privacy=await f.say('Was the creek mapped?',async()=>({text:'Hidden Needle Ruin marks the creek. Your map explicitly includes the creek.'}));
+        assert.equal(privacy.status,'provider_error');
+        const transport=await f.say('Was the creek mapped?',async()=>{throw Error('controlled provider failure');});
+        assert.equal(transport.status,'provider_error');
+    } finally { f.close(); }
 });
