@@ -1,5 +1,5 @@
 import {GEOGRAPHIC_VALIDATOR_VERSION,geographicSubjectTerms,geographicSourceAttributionConflict} from '../geography/features';
-import { geographicClarificationRecovery } from '../geography/clarification';
+import { geographicClarificationAnalysis } from '../geography/clarification';
 import {redactGeographicContext,geographicDisclosureConflict} from '../geography/context';
 import {prepareJourney,journeyContext,journeyMapContext,journeyAuthority} from "./conversational-journey";
 import {visualContext, selectVisual, manualVisual} from "./living-visuals";
@@ -1235,8 +1235,21 @@ export async function sharedConverse(
     recoverableAttribution=!!conflict && conflict===geographicSourceAttributionConflict(repo,c.campaignId,reply,c.text);
     return conflict;
   }:undefined);
-  const presentationRecovery = simple && recoverableAttribution && narrative.error?.code === 'geography_disclosure_conflict' && !worldTransition && !(journeyTransition as any)?.committed && !attachedRolls.length
-    ? geographicClarificationRecovery(repo,c.campaignId,c.text,model?.mapContext?.known?.sourceEvidence) : null;
+  const clarification = narrative.error ? geographicClarificationAnalysis(repo,c.campaignId,c.text,model?.mapContext?.known?.sourceEvidence) : null;
+  const recoveryChecks = {
+    simplifiedMode: simple,
+    sourceAttribution: recoverableAttribution,
+    sourceAttributionError: narrative.error?.code === 'geography_disclosure_conflict',
+    noWorldTransition: !worldTransition,
+    noCommittedJourneyTransition: !(journeyTransition as any)?.committed,
+    noAttachedRolls: !attachedRolls.length,
+    ...clarification?.checks,
+  };
+  const presentationRecoveryDiagnostics = narrative.error ? {
+    version: 'geographic-clarification-v2', checks: recoveryChecks,
+    blockedBy: Object.entries(recoveryChecks).filter(([,passed])=>!passed).map(([name])=>name),
+  } : null;
+  const presentationRecovery = Object.values(recoveryChecks).every(Boolean) ? clarification?.recovery ?? null : null;
   const text = presentationRecovery?.text ?? narrative.reply?.text ?? (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
   const providerError = narrative.error && worldTransition ? {...narrative.error,message:text} : narrative.error;
   const requested = (narrative.reply?.rolls ?? []).filter((x) =>
@@ -1320,6 +1333,7 @@ export async function sharedConverse(
           ...JSON.parse(String(repo.db.prepare("SELECT packet_json FROM phase7_shared_batches WHERE id=?").get(c.operationId)!.packet_json)),
           geographicValidation,
           presentationRecovery,
+          presentationRecoveryDiagnostics,
           rulesEvidence: rules ? {requested:rules.requested,citations:rules.citations,missing:rules.missing} : undefined,
           providerError,
           knowledgeCapture,

@@ -165,9 +165,51 @@ test('clarification recovery is text only, evidence scoped, and unavailable for 
         h.waterways=[]; f.repo.db.prepare('UPDATE geography_hexes SET public_data=? WHERE coordinate=?').run(JSON.stringify(h),'V09');
         const failed=await f.say('Describe the creek.',async()=>({text:observed}));
         assert.equal(failed.status,'provider_error');
+        const recoveryDiagnostic=()=>JSON.parse(String(f.repo.db.prepare('SELECT packet_json FROM phase7_shared_batches ORDER BY rowid DESC LIMIT 1').get()!.packet_json)).presentationRecoveryDiagnostics;
+        assert.ok(recoveryDiagnostic().blockedBy.includes('questionIntent'));
         const privacy=await f.say('Was the creek mapped?',async()=>({text:'Hidden Needle Ruin marks the creek. Your map explicitly includes the creek.'}));
         assert.equal(privacy.status,'provider_error');
+        assert.ok(recoveryDiagnostic().blockedBy.includes('sourceAttribution'));
         const transport=await f.say('Was the creek mapped?',async()=>{throw Error('controlled provider failure');});
         assert.equal(transport.status,'provider_error');
+        assert.ok(recoveryDiagnostic().blockedBy.includes('sourceAttributionError'));
     } finally { f.close(); }
+});
+test('exact live GM-addressed question: all eligibility gates, diagnostic evidence shape, rejected receipt and replay', async () => {
+    const f=await setup();
+    try {
+        const {liveQuestion,prepareQ32}=await import('./fixtures/q32-clarification');
+        const {geographicClarificationAnalysis}=await import('../src/server/geography/clarification');
+        prepareQ32(f);
+        const evidence=geographicSourceAudit(f.repo,f.id,liveQuestion,['Q32','Q30','P31']);
+        assert.equal(evidence.length,1);assert.deepEqual(evidence[0].mapped,[]);assert.deepEqual(evidence[0].npcDialogue,[]);assert.equal(evidence[0].priorNarration.length,3);
+        assert.equal(f.store.lookup('Q30')!.terrain,'Dark Forest');assert.equal(f.store.lookup('P31')!.terrain,'Dark Forest');
+        // The installed old classifier's first gate alone rejects the exact live wording.
+        const oldQuestionIntent=/^(?:was|were|is|are|did|does|what|where|how|can you (?:explain|clarify)|please (?:explain|clarify)|explain|clarify)\b/i;
+        assert.equal(oldQuestionIntent.test(liveQuestion.trim()),false);
+        assert.equal(oldQuestionIntent.test(liveQuestion.slice(4)),true);
+        const analysis=geographicClarificationAnalysis(f.repo,f.id,liveQuestion,evidence);
+        for(const [name,passes] of Object.entries(analysis.checks)) assert.equal(passes,true,name);
+        const before=structuredClone(state(f)), memories=new SqliteMemoryRepository(f.repo).list(f.id,true), map=f.store.hexes(), edges=f.store.edges();
+        let calls=0;
+        const c=f.command(liveQuestion), {sharedConverse}=await import('../src/server/gameplay/shared-play');
+        const result=await sharedConverse(f.repo,c,f.principal,f.file,async()=>{calls++;return {text:observed};});
+        assert.equal(result.status,'planned');assert.equal(result.providerError,null);assert.equal(calls,1);
+        assert.match(result.text,/cannot verify the creek in the available map records/);assert.match(result.text,/cannot verify earlier NPC testimony/);assert.match(result.text,/earlier GM narration/);assert.match(result.text,/remains possible as a GM-created local feature/);
+        const row=f.repo.db.prepare('SELECT * FROM phase7_shared_batches WHERE id=?').get(c.operationId)!, packet=JSON.parse(String(row.packet_json));
+        assert.deepEqual(packet.requestedScene,{hex:'Q32',quarter:'Day',date:'1st Springrise, 1165'});
+        assert.equal(row.status,'provider_error');assert.equal(row.model_calls,1);assert.equal(packet.providerError.code,'geography_disclosure_conflict');assert.equal(packet.geographicValidation.result,'rejected');assert.equal(packet.geographicValidation.invoked,true);
+        assert.deepEqual(packet.presentationRecoveryDiagnostics.blockedBy,[]);
+        for(const name of ['simplifiedMode','sourceAttribution','sourceAttributionError','noWorldTransition','noCommittedJourneyTransition','noAttachedRolls',...Object.keys(analysis.checks)]) assert.equal(packet.presentationRecoveryDiagnostics.checks[name],true,name);
+        assert.equal(packet.presentationRecovery.text,result.text);assert.equal(packet.providerDiagnostics.status,'failed');
+        assert.deepEqual(packet.geographicValidation.sourceProjection.mapContext.known.sourceEvidence,evidence);
+        for(const key of ['campaign','characters','dice','locations','discoveries','environment','journey','journal'] as const) assert.deepEqual(state(f)[key],before[key],key);
+        assert.deepEqual(new SqliteMemoryRepository(f.repo).list(f.id,true),memories);assert.deepEqual(f.store.hexes(),map);assert.deepEqual(f.store.edges(),edges);
+        assert.deepEqual(state(f).messages.slice(0,before.messages.length),before.messages);
+        assert.ok(!state(f).messages.some(m=>m.text===observed));assert.equal(state(f).messages.at(-1)!.provider,'application');
+        assert.equal((await sharedConverse(f.repo,c,f.principal,f.file,async()=>{throw Error('duplicate call');})).text,result.text);
+        assert.equal(calls,1);
+        assert.equal(geographicClarificationAnalysis(f.repo,f.id,liveQuestion+' Move east.',evidence).checks.noActionRequest,false);
+        assert.equal(geographicClarificationAnalysis(f.repo,f.id,liveQuestion,[]).checks.publicSourceAudit,false);
+    } finally {f.close();}
 });

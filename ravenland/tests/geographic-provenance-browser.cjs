@@ -9,6 +9,7 @@ const { setup } = require("./conversational-journey-fixture.ts"),
   net = require("node:net");
 (async () => {
   const f = await setup();
+  const exactQ32 = process.argv.includes("--exact-q32");
   const {SqliteMemoryRepository}=require('../src/server/ai/memory.ts'),{writeStationarySession}=require('../src/server/gameplay/completion.ts');
   const mem=new SqliteMemoryRepository(f.repo);
   const lead=mem.propose(f.id,{title:'Unlocated Henge',summary:'Alda claims an ancient henge lies somewhere north.',hexIds:[],category:'Rumor',visibility:'Party Known',knowledgeKind:'rumor',importance:4,storyState:'active',characterIds:[],npcIds:[],faction:'',quest:''},null);
@@ -115,6 +116,7 @@ const { setup } = require("./conversational-journey-fixture.ts"),
         server.kill("SIGTERM");
       });
   }
+  if (exactQ32) require('./fixtures/q32-clarification.ts').prepareQ32(f);
   try {
     await start();
     browser = await chromium.launch({
@@ -143,6 +145,36 @@ const { setup } = require("./conversational-journey-fixture.ts"),
     const art=await new ImageLibrary(f.repo,f.p.images).upload(f.id,{bytes:await sharp({create:{width:12,height:12,channels:3,background:'#334455'}}).png().toBuffer(),type:'image/png',name:'Dark Forest scenery'},'Terrain');
     const before=structuredClone(f.repo.get(f.id).session);
     const models=()=>existsSync(log)?readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[];
+    if (exactQ32) {
+      const {liveQuestion}=require('./fixtures/q32-clarification.ts');
+      const baseline=structuredClone(f.repo.get(f.id).session), map=f.store.hexes(), edges=f.store.edges(), memories=mem.list(f.id,true);
+      const command={...f.command(liveQuestion),type:"declare",campaignRevision:f.repo.get(f.id).revision,activityRevision:null};
+      const response=await player.request.post(url+'/api/gameplay/conversation',{data:command});
+      assert.equal(response.status(),200,await response.text());const api=await response.json();
+      assert.equal(api.status,'planned');assert.equal(api.providerError,null);assert.equal(models().length,1);
+      assert.match(api.text,/cannot verify the creek in the available map records/);assert.match(api.text,/cannot verify earlier NPC testimony/);assert.match(api.text,/earlier GM narration/);assert.match(api.text,/remains possible as a GM-created local feature/);
+      assert.ok(!JSON.stringify(api).includes('presentationRecoveryDiagnostics'));
+      const row=f.repo.db.prepare('SELECT * FROM phase7_shared_batches WHERE id=?').get(command.operationId),packet=JSON.parse(row.packet_json);
+      assert.equal(row.status,'provider_error');assert.equal(row.model_calls,1);assert.equal(packet.providerError.code,'geography_disclosure_conflict');assert.equal(packet.providerDiagnostics.httpStatus,200);assert.equal(packet.providerDiagnostics.status,'failed');assert.equal(packet.geographicValidation.result,'rejected');
+      assert.equal(packet.presentationRecoveryDiagnostics.version,'geographic-clarification-v2');assert.deepEqual(packet.presentationRecoveryDiagnostics.blockedBy,[]);
+      for(const [name,passed] of Object.entries(packet.presentationRecoveryDiagnostics.checks)) assert.equal(passed,true,name);
+      const evidence=packet.geographicValidation.sourceProjection.mapContext.known.sourceEvidence;
+      assert.equal(evidence.length,1);assert.deepEqual(evidence[0].mapped,[]);assert.deepEqual(evidence[0].npcDialogue,[]);assert.equal(evidence[0].priorNarration.length,3);
+      const diagnosticUrl=url+'/api/gameplay/geographic-diagnostics?'+new URLSearchParams({campaignId:f.id,query:'creek',hex:'Q32',npc:'Elda',turn:command.operationId});
+      assert.equal((await player.request.get(diagnosticUrl)).status(),403);
+      const diagnostic=await gm.request.get(diagnosticUrl);assert.equal(diagnostic.status(),200);const report=await diagnostic.json();
+      assert.deepEqual(report.selectedTurn.presentationRecoveryDiagnostics,packet.presentationRecoveryDiagnostics);assert.equal(report.selectedTurn.providerError.code,'geography_disclosure_conflict');
+      const replay=await player.request.post(url+'/api/gameplay/conversation',{data:command});assert.equal(replay.status(),200);const repeated=await replay.json();assert.equal(repeated.text,api.text);assert.equal(repeated.providerError,null);assert.equal(models().length,1);
+      await page.goto(url+'/campaigns/'+f.id+'/play');await page.getByText(api.text,{exact:true}).first().waitFor();
+      await page.reload();await page.getByText(api.text,{exact:true}).first().waitFor();
+      await page.close();await reader.close();await stop();await start();page=await gm.newPage();
+      await page.goto(url+'/campaigns/'+f.id+'/play');await page.getByText(api.text,{exact:true}).first().waitFor();
+      for(const key of ['campaign','characters','dice','locations','discoveries','environment','journey','journal']) assert.deepEqual(f.repo.get(f.id).session[key],baseline[key],key);
+      assert.deepEqual(f.repo.get(f.id).session.messages.slice(0,baseline.messages.length),baseline.messages);
+      assert.deepEqual(mem.list(f.id,true),memories);assert.deepEqual(f.store.hexes(),map);assert.deepEqual(f.store.edges(),edges);assert.equal(models().length,1);assert.deepEqual(errors,[]);
+      console.log(JSON.stringify({exactLiveQuestion:true,diagnosticEvidenceShape:true,controlledProvider:true,liveWindows:false,paidCalls:0,http200ProviderReplyRejected:true,receiptRejected:true,playerApiRecovered:true,gmOnlyRecoveryDiagnostics:true,replay:true,refresh:true,restart:true,unchangedGameplay:true,providerCalls:models().length}));
+      return;
+    }
     await page.goto(url+'/campaigns/'+f.id+'/play');
     await page.getByRole('button',{name:'Tell the GM',exact:true}).waitFor();
     let sent;
