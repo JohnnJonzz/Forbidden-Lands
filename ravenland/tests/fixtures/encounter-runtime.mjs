@@ -1,0 +1,4 @@
+// Controlled SDK transport. No paid request; no campaign mutation.
+import {appendFileSync} from 'node:fs';
+const real=globalThis.fetch;
+globalThis.fetch=async(input,init)=>{const req=input instanceof Request?input:new Request(input,init);if(new URL(req.url).hostname!=='api.openai.com')return real(input,init);const body=await req.json(),c=JSON.parse(body.messages.at(-1).content);appendFileSync(process.env.RAVENLAND_WORLD_MODEL_LOG,JSON.stringify({input:c.input,selected:!!c.encounter?.selected})+'\n');const text=c.encounter?.selected?'You may watch from here, approach, or choose another response.':'The recorded landscape stretches around the party.';return new Response(JSON.stringify({id:'controlled-encounter',choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({text})}}]}),{headers:{'content-type':'application/json','x-request-id':'req_controlled_encounter'}});};

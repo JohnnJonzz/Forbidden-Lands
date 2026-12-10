@@ -1,4 +1,5 @@
 "use client";
+import { EncounterPacing } from './encounter-pacing';
 import { EnvironmentReview } from './environment-review';
 import { useEffect, useRef, useState } from "react";
 import type { gameplayView } from "@/server/gameplay/service";
@@ -515,6 +516,7 @@ export function SimpleGameplay({
                   Place party on map
                 </button>
                 <EnvironmentReview record={record} actorId={actor} weatherOnly />
+                <EncounterPacing record={record} actorId={actor} />
               </section>
             )}
             {panel !== "Conversation" && error && <p role="alert">{error}</p>}

@@ -1,3 +1,5 @@
+import { encounterContext } from './encounters/context';
+import { encounterNarration, finishEncounterPresentation } from './encounters/presentation';
 import { prepareTimePassage } from './conversational-time';
 import {GEOGRAPHIC_VALIDATOR_VERSION,geographicSubjectTerms,geographicSourceAttributionConflict} from '../geography/features';
 import { geographicClarificationAnalysis } from '../geography/clarification';
@@ -1230,13 +1232,16 @@ export async function sharedConverse(
       timeTransition,
       journeyTransition,
       attachedRolls,
+      encounter: simple ? encounterContext(repo,c.campaignId) : undefined,
     });
-  const sourceFields=['mapContext','memories','journal','conversation','currentSituation','pendingMemories','rejectedKnowledge','knowledgePolicy','journey','journeyAuthority','journeyTransition','availableImages','livingWorld','worldState'] as const;
+  const sourceFields=['encounter','mapContext','memories','journal','conversation','currentSituation','pendingMemories','rejectedKnowledge','knowledgePolicy','journey','journeyAuthority','journeyTransition','availableImages','livingWorld','worldState'] as const;
   const model=geographicModelContext as any;
-  const sourceProjection=structuredClone(Object.fromEntries(sourceFields.map(key=>[key,key==='livingWorld'?{entities:model?.livingWorld?.entities}:key==='worldState'?{establishedLocations:model?.worldState?.establishedLocations,policy:model?.worldState?.policy}:model?.[key]])));
+  const sourceProjection=structuredClone(Object.fromEntries(sourceFields.map(key=>[key,key==='encounter'?{...model?.encounter,privateSourceConstraints:undefined}:key==='livingWorld'?{entities:model?.livingWorld?.entities}:key==='worldState'?{establishedLocations:model?.worldState?.establishedLocations,policy:model?.worldState?.policy}:model?.[key]])));
   const geographicValidation={version:GEOGRAPHIC_VALIDATOR_VERSION,enabled:simple,invoked:false,contextSha256:digest(geographicModelContext),sourceProjectionSha256:digest(sourceProjection),sourceProjection,omittedFields:['private NPC/foundation context and sourcebook passages'],metadataClaims:null as unknown,subjectTerms:[] as string[],result:'not-run',reason:null as string|null,replySha256:null as string|null};
   let recoverableAttribution = false;
   const narrative = await runSharedGM(geographicModelContext,c.operationId,narrator,simple?(reply)=>{
+    const encounterConflict=encounterNarration(repo,c.campaignId,reply,(geographicModelContext as any)?.encounter);
+    if(encounterConflict) return encounterConflict;
     geographicValidation.invoked=true;
     geographicValidation.subjectTerms=geographicSubjectTerms(reply.text);
     geographicValidation.metadataClaims=reply.knowledge?.geographyClaims??null;
@@ -1313,6 +1318,7 @@ export async function sharedConverse(
       s.messages.at(-1)!.id,
       knowledge,
     );
+    if(simple&&narrative.reply) finishEncounterPresentation(repo,c.campaignId,s.messages.at(-1)!.id,c.text,(geographicModelContext as any)?.encounter,narrative.reply.encounterOutcome,attachedRolls);
     let visualCapture:unknown;
     if(simple&&narrative.reply){
       repo.db.exec('SAVEPOINT living_visual');

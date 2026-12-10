@@ -1,3 +1,4 @@
+import { encounterTravel } from './encounters/director';
 import {geographicContext} from '../geography/context';
 import type { SqliteCampaignRepository } from '../sqlite';
 import type { Session } from '../../lib/types';
@@ -412,8 +413,10 @@ export function prepareJourney(repo: SqliteCampaignRepository, c: {
         }
         if (j.status === 'waiting' && j.entered.length)
             recordRoute(s, j, 'Partial journey: ' + j.before.hex + ' → ' + j.entered.join(' → ') + '. No completed quarter yet.');
-        const before = pos(repo.get(c.campaignId)!.session);
+        const encounterBefore = repo.get(c.campaignId)!.session;
+        const before = pos(encounterBefore);
         writeStationarySession(repo, c.campaignId, s);
+        encounterTravel(repo,c.campaignId,c.operationId,encounterBefore,s,j);
         synchronizeOwnedWorldScene(repo, c.campaignId, c.operationId);
         if (JSON.stringify(before) !== JSON.stringify(pos(s)))
             db.prepare('INSERT INTO phase72_audit VALUES (?,?,?,?,?,?,?,?)').run(c.operationId, c.campaignId, principal!.playerId, 'conversational-journey', JSON.stringify(before), JSON.stringify(j), c.text, new Date().toISOString());

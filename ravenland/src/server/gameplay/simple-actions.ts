@@ -1,3 +1,4 @@
+import { encounterStationary } from './encounters/director';
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { SqliteCampaignRepository } from "../sqlite";
@@ -131,6 +132,7 @@ export function simpleAction(
             : `Table GM moved the party to ${s.campaign.hex}. ${c.reason}`,
     });
     writeStationarySession(repo, c.campaignId, s);
+    if(c.operation==="advance") encounterStationary(repo,c.campaignId,c.operationId,before,s);
     const projection = (x: typeof s) => ({
       campaign: x.campaign,
       calendarState: x.calendarState,

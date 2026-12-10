@@ -1,3 +1,4 @@
+import { encounterStationary } from './encounters/director';
 import type { SqliteCampaignRepository } from '../sqlite';
 import type { CharacterPrincipal } from '../character-access';
 import { tableGM } from '../narrative/authority';
@@ -24,7 +25,7 @@ export function prepareTimePassage(repo: SqliteCampaignRepository, c: {campaignI
         const row=repo.db.prepare('SELECT packet_json FROM phase7_shared_batches WHERE id=?').get(c.operationId)!;
         const packet=JSON.parse(String(row.packet_json));
         if (packet.timeTransition) { repo.db.exec('COMMIT'); return packet.timeTransition; }
-        const s=structuredClone(repo.get(c.campaignId)!.session), before={date:s.campaign.date,quarter:s.campaign.quarter,hex:s.campaign.hex};
+        const encounterBefore=repo.get(c.campaignId)!.session, s=structuredClone(encounterBefore), before={date:s.campaign.date,quarter:s.campaign.quarter,hex:s.campaign.hex};
         const journey=journeyContext(repo,c.campaignId,c.runId).intent;
         if(journey && ['waiting','interrupted'].includes(journey.status)) throw Error('The unresolved journey cannot be completed by a clock instruction. No time or weather changed.');
         if(intent==='morning'&&s.campaign.quarter==='Morning') {repo.db.exec('COMMIT');return null;}
@@ -33,6 +34,7 @@ export function prepareTimePassage(repo: SqliteCampaignRepository, c: {campaignI
         do { Object.assign(s.campaign,advanceQuarter(s.campaign.date,s.campaign.quarter,s.environment?.calendar));s.calendarState.elapsedQuarters++;elapsed++; }
         while(intent==='morning'&&s.campaign.quarter!=='Morning'&&elapsed<4);
         writeStationarySession(repo,c.campaignId,s);
+        encounterStationary(repo,c.campaignId,c.operationId,encounterBefore,s);
         synchronizeOwnedWorldScene(repo,c.campaignId,c.operationId);
         const transition={committed:true,before,after:{date:s.campaign.date,quarter:s.campaign.quarter,hex:s.campaign.hex},elapsedQuarters:elapsed,weatherId:s.environment?.currentWeatherId??null,notice:'The authorized clock advanced. No sleep recovery, conditions, inventory, dice or journey completion were inferred.'};
         repo.db.prepare('UPDATE phase7_shared_batches SET packet_json=? WHERE id=?').run(JSON.stringify({...packet,timeTransition:transition}),c.operationId);

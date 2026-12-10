@@ -1,0 +1,42 @@
+import { verifiedDistantProcession, readAloud } from './sources';
+import type { SqliteCampaignRepository } from '../../sqlite';
+import { encounterHistory, saveEncounter, defaultPolicy, type EncounterReceipt } from './store';
+import { SqliteMemoryRepository } from '../../ai/memory';
+import { publicEncounterMemories } from './director';
+export function encounterNarration(repo:SqliteCampaignRepository,id:string,reply:{text:string},context:any){
+ if(/\b(?:rolled? (?:a )?D66|encounter table (?:result|number)|entry (?:number|#)\s*\d+)\b/i.test(reply.text))return 'Private encounter table bookkeeping cannot be presented as player narration.';
+ if(!context?.selected)return null;
+ if(context.needsPresentation&&context.opening){
+  if(context.privateSourceConstraints?.some((note:string)=>note.length>70&&reply.text.includes(note)))return 'Private source explanation cannot be recited as initial player narration; selection remains pending.';
+  if(/\[Unrevealed geographic reference withheld\]/i.test(context.opening))return 'The source opening conflicts with geographic privacy; the original selection remains saved for Table GM diagnosis.';
+  if(/\b(?:no encounter|nothing dangerous|completely harmless|guaranteed safe)\b/i.test(reply.text))return 'The saved encounter cannot be discarded or converted into guaranteed safety.';
+  const text=reply.text.includes(context.opening)?reply.text:context.opening+'\n\n'+reply.text;
+  if(text.length>8000)return 'Encounter presentation exceeded the supported response size; the selected result remains pending.';
+  reply.text=text;
+ }
+ return null;
+}
+export function finishEncounterPresentation(repo:SqliteCampaignRepository,id:string,replyId:string,input:string,context:any,outcome?:{kind:string;summary:string;excerpt:string},rolls:any[]=[]){
+ const s=repo.get(id)!.session,message=s.messages.find(m=>m.id===replyId);if(!message||message.provider==='application')return;
+ const row=encounterHistory(repo,id).filter(r=>r.hex===s.campaign.hex&&['selected','presented'].includes(r.status)).at(-1);
+ if(row){
+  if(context?.needsPresentation&&context.opening&&message.text.includes(context.opening)){row.status='presented';row.presentedAt=new Date().toISOString();row.presentationScene={date:s.campaign.date,quarter:s.campaign.quarter,hex:s.campaign.hex};row.presentedElapsed=s.calendarState?.elapsedQuarters??0;row.messageId=replyId;}
+  if(row.status==='presented'&&!/\?|\b(?:if|could|would|should|not|don't)\b/i.test(input)&&/\b(?:we|I|the party)\b.*\b(?:avoid|evade|negotiate|speak|talk|observe|fight|attack|let them pass)\b/i.test(input)){row.choices??=[];row.choices.push({input:input.slice(0,500),at:new Date().toISOString()});}
+  const activeCombat=repo.db.prepare("SELECT 1 FROM combat_encounters WHERE campaign_id=? AND status='active'").get(id);
+  if(row.status==='presented'&&outcome&&message.text.includes(outcome.excerpt)&&!activeCombat&&!/\?|\b(?:if|could|would|should|not|don't)\b/i.test(input)){
+   const negotiated=outcome.kind==='negotiated'&&/\b(?:talk|speak|offer|negotiate|parley)\b/i.test(input)&&/\b(?:agrees?|accepts?|deal|truce|lets? .*pass|negotiat)/i.test(outcome.excerpt);
+   const avoided=outcome.kind==='avoided'&&row.entryNumber===3&&(row.watch?.successes??0)>0&&/let them pass without contact/i.test(input)&&row.opening===readAloud(repo,id,3)&&verifiedDistantProcession(repo,id);
+   if(negotiated||avoided){row.status='resolved';row.outcome={kind:avoided?'declined-contact':outcome.kind,summary:avoided?'The party let the distant procession pass without contact. No pursuit, successful escape, movement or combat was inferred.':outcome.summary,at:new Date().toISOString(),date:s.campaign.date,quarter:s.campaign.quarter};}
+  }
+  // Reuse existing evidence-linked world memories; never auto-edit old/locked canon.
+  const store=new SqliteMemoryRepository(repo);
+  for(const memory of store.list(id,false).filter(m=>m.source?.id===replyId&&!m.targetMemoryId&&m.status==='proposed'&&['Relationship','Rumor'].includes(m.category)&&!m.canonWarnings?.length&&message.text.includes(m.summary)))
+   store.review(id,memory.id,memory.revision,'approve','New encounter relationship from accepted original narration; claim/rumor classification retained.');
+  row.memoryIds=[...new Set([...(row.memoryIds??[]),...publicEncounterMemories(repo,id).filter(m=>m.source?.id===replyId).map(m=>m.id)])];saveEncounter(repo,row);
+ }
+ // Only genuinely captured significant public facts count, never a retold old account or casual atmosphere.
+ for(const m of new SqliteMemoryRepository(repo).list(id,false).filter(m=>!m.targetMemoryId&&!m.canonWarnings?.length&&m.source?.id===replyId&&m.category==='Significant Event'&&m.knowledgeKind==='fact'&&m.importance>=4&&message.text.includes(m.summary)&&/truce|treaty|negotiat|agreement|battle|fight|rescue|escaped|concluded|settled/i.test(m.summary))){
+  const key='incident:'+m.id;if(encounterHistory(repo,id).some(old=>old.triggerKey===key))continue;
+  const incident:EncounterReceipt={id:key,campaignId:id,triggerKey:key,triggerReceipt:replyId,kind:'incident',date:s.campaign.date,quarter:s.campaign.quarter,hex:s.campaign.hex,terrain:s.campaign.terrain,region:null,weatherId:s.environment?.currentWeatherId??null,weatherDescription:s.campaign.weather,elapsed:s.calendarState?.elapsedQuarters??0,status:'incident',pacing:{state:'significant-scene',reason:'New accepted public significant-event memory with original reply evidence.',houseRule:true},policy:row?.policy??structuredClone(defaultPolicy),draws:[],presentedElapsed:s.calendarState?.elapsedQuarters??0,memoryIds:[m.id],createdAt:new Date().toISOString()};saveEncounter(repo,incident);
+ }
+}
