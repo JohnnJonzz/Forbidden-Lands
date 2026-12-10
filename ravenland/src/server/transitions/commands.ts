@@ -1,3 +1,5 @@
+import { writeStationarySession } from '../gameplay/completion';
+import { simpleMode } from '../gameplay/simple-mode';
 import {calendarPhase} from '../../lib/campaign-calendar';
 import { quarterFor } from '../../lib/journey/quarter-engine';
 import { phaseSchema, inFlower, resetOverrides } from '../../lib/weather-hex';
@@ -16,6 +18,8 @@ import { makeRuling } from '../rulings/store';
 export const environmentCommand = z.object({ campaignId: z.string().uuid(), revision: z.number().int().positive(), requestId: z.string().uuid(), actorId: z.string(), operation: z.enum(['activate-hex-flower', 'adjust-hex-flower', 'manual-weather', 'retry-weather', 'retry-narration', 'configure-calendar', 'correct-date', 'review-transition']), phase: phaseSchema.optional(), temperatureMode: z.enum(['seasonal', 'book']).optional(), temperatureOverride: z.enum(['Hot', 'Pleasant', 'Cool', 'auto']).optional(), windOverride: z.enum(['n', 'b', 'g', 's', 'auto']).optional(), x: z.number().int().optional(), y: z.number().int().optional(), rerollWild: z.boolean().optional(), approveReplacement: z.boolean().optional(), approveModifiers: z.boolean().optional(), reviewBookTemperature: z.boolean().optional(), authorizeDailyAdvancement: z.boolean().optional(), calendar: calendarSchema.optional(), date: z.string().min(1).max(100).optional(), description: z.string().min(1).max(300).optional(), wind: z.string().max(100).optional(), precipitation: z.string().max(100).optional(), temperature: z.string().max(100).optional(), cadence: z.enum(['persistent', 'daily', 'quarter']).optional(), reason: z.string().trim().min(20).max(2000), confirmed: z.literal(true) }).strict();
 export function executeEnvironment(repo: SqliteCampaignRepository, raw: unknown, principal: CharacterPrincipal | null) {
     const c = environmentCommand.parse(raw);
+    if (process.env.RAVENLAND_PHASE7_PROFILE && !simpleMode(repo,c.campaignId)) throw Error('Legacy environment mutations remain disabled in this Phase 7 profile.');
+    if (simpleMode(repo,c.campaignId) && !['activate-hex-flower','adjust-hex-flower','manual-weather'].includes(c.operation)) throw Error('Simplified mode supports only existing weather rulings here; legacy quarter transitions remain disabled.');
     requireCharacterAccess(principal, c.campaignId, c.actorId);
     if (!tableGM(repo, c.campaignId, principal).isTableGM)
         throw Error('Only the assigned Table GM can change weather, calendar or transition rulings.');
@@ -34,6 +38,7 @@ export function executeEnvironment(repo: SqliteCampaignRepository, raw: unknown,
             repo.db.exec('COMMIT');
             return { record: r, replayed: true };
         }
+        if (simpleMode(repo,c.campaignId) && repo.db.prepare("SELECT 1 FROM phase7_gm_turns WHERE campaign_id=? AND status='processing' AND lease_until>?").get(c.campaignId,Date.now())) throw Error('Wait for the current GM response before changing weather.');
         if (r.revision !== c.revision)
             throw Error('The campaign changed. Refresh the environment review.');
         const s = r.session, e = environment(s), at = new Date().toISOString();
@@ -53,13 +58,12 @@ export function executeEnvironment(repo: SqliteCampaignRepository, raw: unknown,
             const previousHex = e.hexFlower;
             e.hexFlower = { version: '2.0', phase: c.phase, x: previousHex?.phase === c.phase ? previousHex.x : 0, y: previousHex?.phase === c.phase ? previousHex.y : 0, day: previousHex?.day ?? 1, temperatureMode: c.temperatureMode ?? 'seasonal', temperatureRoll: previousHex?.phase === c.phase && previousHex.temperatureMode === (c.temperatureMode ?? 'seasonal') ? previousHex.temperatureRoll : null, tempOverride: previousHex?.phase === c.phase ? previousHex.tempOverride : null, windOverride: previousHex?.phase === c.phase ? previousHex.windOverride : null, wildEvent: previousHex?.phase === c.phase ? previousHex.wildEvent : null, lastNavigation: previousHex?.phase === c.phase ? previousHex.lastNavigation : null, lastAdvancedDate: displayDate(s.campaign.date, e.calendar), enabled: true, modifiersApproved: c.approveModifiers ?? false, bookTemperatureApproved: c.reviewBookTemperature || previousHex?.bookTemperatureApproved || false, sourceHash: WEATHER_SOURCE_SHA256 };
             e.protocolRevision++;
-            s.quarterDays = quarterFor(s);
-            s.quarterDays.settings.weatherMode = 'AI Game Master';
+            if (!simpleMode(repo,r.id)) {s.quarterDays = quarterFor(s); s.quarterDays.settings.weatherMode = 'AI Game Master';}
             if (s.activityState && !s.calendarState)
                 s.activityState.settings.season = c.phase.startsWith('spring') ? 'Spring' : c.phase.startsWith('summer') ? 'Summer' : c.phase.startsWith('fall') ? 'Autumn' : 'Winter';
             if (c.approveReplacement) {
                 realizeWeather(s, 'weather:' + c.requestId, principal!.playerId);
-                refreshTransitionWeather(repo, r.id, s);
+                if (!simpleMode(repo,r.id)) refreshTransitionWeather(repo, r.id, s);
             }
         }
         if (c.operation === 'adjust-hex-flower') {
@@ -107,7 +111,7 @@ export function executeEnvironment(repo: SqliteCampaignRepository, raw: unknown,
             }
             h.lastAdvancedDate = displayDate(s.campaign.date, e.calendar);
             realizeWeather(s, 'weather:' + c.requestId, principal!.playerId);
-            refreshTransitionWeather(repo, r.id, s);
+            if (!simpleMode(repo,r.id)) refreshTransitionWeather(repo, r.id, s);
         }
         if (c.operation === 'manual-weather') {
             if (!c.description)
@@ -115,14 +119,13 @@ export function executeEnvironment(repo: SqliteCampaignRepository, raw: unknown,
             manualWeather(s, 'weather:' + c.requestId, principal!.playerId, c.description, { wind: c.wind ?? null, precipitation: c.precipitation ?? null, temperature: c.temperature ?? null }, c.reason, c.cadence ?? 'persistent');
             if ((c.cadence ?? 'persistent') === 'persistent' && e.hexFlower) {
                 e.hexFlower.enabled = false;
-                s.quarterDays = quarterFor(s);
-                s.quarterDays.settings.weatherMode = 'Manual';
+                if (!simpleMode(repo,r.id)) {s.quarterDays = quarterFor(s); s.quarterDays.settings.weatherMode = 'Manual';}
             }
-            refreshTransitionWeather(repo, r.id, s);
+            if (!simpleMode(repo,r.id)) refreshTransitionWeather(repo, r.id, s);
         }
         if (c.operation === 'retry-weather') {
             establishWeather(s, c.requestId);
-            refreshTransitionWeather(repo, r.id, s);
+            if (!simpleMode(repo,r.id)) refreshTransitionWeather(repo, r.id, s);
         }
         if (c.operation === 'configure-calendar') {
             if (!c.calendar)
@@ -167,7 +170,7 @@ export function executeEnvironment(repo: SqliteCampaignRepository, raw: unknown,
         e.audit.push({ id: c.requestId, actorId: principal!.playerId, reason: c.operation + ': ' + c.reason, at });
         if (['activate-hex-flower', 'adjust-hex-flower', 'manual-weather', 'configure-calendar', 'correct-date'].includes(c.operation))
             makeRuling(repo, { campaignId: r.id, originId: c.requestId, sceneId: 'environment:' + s.campaign.hex, domain: 'rules_conflict', question: c.operation, scope: { key: c.operation, fingerprint: hash }, decision: c.reason, reasoning: 'Explicit Table GM environment ruling; it does not invent printed modifiers, consumption, recovery or encounter outcomes.', decisionMaker: { kind: 'human_controller', id: principal!.playerId }, status: 'applied', requestId: c.requestId, receiptId: c.requestId, blockingReason: '', risk: 'bounded' });
-        const record = repo.update(r.id, r.revision, s, { environmentValidated: true, activitiesValidated: true, workflowValidated: true, timeEventId: c.requestId, elapsedQuarters: 0 });
+        const record = simpleMode(repo,r.id) ? (writeStationarySession(repo,r.id,s),repo.get(r.id)!) : repo.update(r.id, r.revision, s, { environmentValidated: true, activitiesValidated: true, workflowValidated: true, timeEventId: c.requestId, elapsedQuarters: 0 });
         repo.db.prepare('INSERT INTO journey_actions VALUES (?,?,?,?)').run(r.id, c.requestId, hash, at);
         repo.db.exec('COMMIT');
         return { record, replayed: false };

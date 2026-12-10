@@ -1,3 +1,4 @@
+import { establishElapsedWeather } from './daily-weather';
 import { simpleMode, rejectProcedural } from "./simple-mode";
 import {
   sharedEnabled,
@@ -43,6 +44,7 @@ export function writeStationarySession(
   if (!repo.db.isTransaction)
     throw Error("A stationary transaction is required.");
   const r = repo.get(id)!;
+  if (simpleMode(repo,id)) establishElapsedWeather(id,r.session,s);
   const next = sessionSchema.parse(s);
   if (digest(r.session) === digest(next)) return;
   const result = repo.db

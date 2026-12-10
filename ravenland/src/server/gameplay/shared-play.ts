@@ -1,3 +1,4 @@
+import { prepareTimePassage } from './conversational-time';
 import {GEOGRAPHIC_VALIDATOR_VERSION,geographicSubjectTerms,geographicSourceAttributionConflict} from '../geography/features';
 import { geographicClarificationAnalysis } from '../geography/clarification';
 import {redactGeographicContext,geographicDisclosureConflict} from '../geography/context';
@@ -1144,6 +1145,7 @@ export async function sharedConverse(
           providerError: reply.providerError,
           providerDiagnostics: reply.providerDiagnostics,
           worldTransition: reply.worldTransition,
+          timeTransition: reply.timeTransition,
         };
       },
       file,
@@ -1166,6 +1168,7 @@ export async function sharedConverse(
       providerError: JSON.parse(String(old.packet_json)).presentationRecovery ? null : JSON.parse(String(old.packet_json)).providerError ?? null,
       providerDiagnostics:
         JSON.parse(String(old.packet_json)).providerDiagnostics ?? null,
+      timeTransition: JSON.parse(String(old.packet_json)).timeTransition ?? null,
       text:
         String(old.text) ||
         "The GM reply is already processing; inspect saved conversation.",
@@ -1188,7 +1191,14 @@ export async function sharedConverse(
       "",
       0,
     );
-  const journeyTransition = simple ? prepareJourney(repo,c,attachedRolls,p) : null;
+  let timeTransition: ReturnType<typeof prepareTimePassage> = null;
+  try { timeTransition = simple ? prepareTimePassage(repo,c,p) : null; }
+  catch(error) {
+    // The time/weather transaction rolled back; do not leave a fictitious processing batch.
+    repo.db.prepare("DELETE FROM phase7_shared_batches WHERE id=? AND status='processing' AND model_calls=0").run(c.operationId);
+    throw error;
+  }
+  const journeyTransition = simple && !timeTransition ? prepareJourney(repo,c,attachedRolls,p) : null;
   const state = sharedView(repo, c.campaignId, c.actorId, p)!;
   let references: any[] = [];
   let retrievalStatus = "available";
@@ -1217,6 +1227,7 @@ export async function sharedConverse(
       rulesPolicy:rules?.policy,
       rulesCoverage:rules?.missing,
       worldTransition,
+      timeTransition,
       journeyTransition,
       attachedRolls,
     });
@@ -1250,8 +1261,8 @@ export async function sharedConverse(
     blockedBy: Object.entries(recoveryChecks).filter(([,passed])=>!passed).map(([name])=>name),
   } : null;
   const presentationRecovery = Object.values(recoveryChecks).every(Boolean) ? clarification?.recovery ?? null : null;
-  const text = presentationRecovery?.text ?? narrative.reply?.text ?? (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
-  const providerError = narrative.error && worldTransition ? {...narrative.error,message:text} : narrative.error;
+  const text = presentationRecovery?.text ?? narrative.reply?.text ?? (timeTransition?.committed ? 'The clock advanced to '+timeTransition.after.date+' '+timeTransition.after.quarter+'. Narration failed: ' : '') + (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
+  const providerError = narrative.error && (worldTransition || timeTransition?.committed) ? {...narrative.error,message:text} : narrative.error;
   const requested = (narrative.reply?.rolls ?? []).filter((x) =>
     state.party.some((c) => c.id === x.characterId),
   );
@@ -1353,6 +1364,7 @@ export async function sharedConverse(
     providerError: presentationRecovery ? null : providerError,
     providerDiagnostics: narrative.diagnostics,
     worldTransition,
+    timeTransition,
     text,
     view: gameplayView(repo, c.campaignId, c.actorId, p, file),
   };

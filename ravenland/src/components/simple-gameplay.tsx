@@ -1,4 +1,5 @@
 "use client";
+import { EnvironmentReview } from './environment-review';
 import { useEffect, useRef, useState } from "react";
 import type { gameplayView } from "@/server/gameplay/service";
 import type { CampaignRecord } from "@/lib/types";
@@ -112,7 +113,7 @@ export function SimpleGameplay({
       }
       pending.current = null;
       if (d.providerError) {
-        if (d.worldTransition) pending.current = request;
+        if (d.worldTransition || d.timeTransition) pending.current = request;
         throw Error(d.providerError.message);
       }
       if (path.endsWith("/conversation")) setText(current=>current===body.text?"":current);
@@ -433,7 +434,7 @@ export function SimpleGameplay({
                 <h2>Table GM</h2>
                 <p>
                   These explicit rulings update authoritative state.
-                  Conversation alone never changes the clock, conditions or map.
+                  Time changes through explicit Table GM instructions or completed journeys. Narration does not change conditions or move the party.
                 </p>
                 <label>
                   Reason
@@ -513,6 +514,7 @@ export function SimpleGameplay({
                 >
                   Place party on map
                 </button>
+                <EnvironmentReview record={record} actorId={actor} weatherOnly />
               </section>
             )}
             {panel !== "Conversation" && error && <p role="alert">{error}</p>}
