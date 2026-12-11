@@ -1,3 +1,5 @@
+import {activeEncounter,recordEncounterProgress,escapeProjection} from './encounters/continuity';
+import {encounterProcedure} from './encounters/procedure';
 import { encounterContext } from './encounters/context';
 import { encounterNarration, finishEncounterPresentation, sourceOpeningCount } from './encounters/presentation';
 import { prepareTimePassage } from './conversational-time';
@@ -1239,17 +1241,18 @@ export async function sharedConverse(
   if(simple)model.sceneBrief={
     currentClock:model.clock,currentGeography:model.mapContext?.current,weather:model.mapContext?.weather,
     travel:{committed:!!model.journeyTransition?.committed,...(()=>{const j=model.journeyTransition?.intent??model.journey?.intent;return j?{status:j.status,before:j.before,after:j.after,entered:j.entered,destination:j.destination,leader:j.leader,watch:j.watch,mishap:j.mishap,outstanding:j.status==='waiting'?j.requested??[]:[],reason:j.reason}:{};})(),rolls:model.attachedRolls?.map((r:any)=>({rollId:r.rollId,characterId:r.characterId,skill:r.original?.skill,rolledSuccesses:r.effective?.rolledSuccesses,successes:r.effective?.successes,pushed:r.original?.pushed}))},
-    encounter:model.encounter?{occurrenceId:model.encounter.occurrenceId,selectionPeriod:model.encounter.selectionPeriod,needsPresentation:model.encounter.needsPresentation,opening:model.encounter.opening,watch:model.encounter.watch,activityWeather:model.encounter.opportunity?.weatherDescription,pacing:model.encounter.pacing,connections:model.encounter.connections}:null,
+    encounter:model.encounter?{mode:model.encounter.mode,progress:model.encounter.progress,establishedScene:model.encounter.establishedScene,occurrenceId:model.encounter.occurrenceId,selectionPeriod:model.encounter.selectionPeriod,needsPresentation:model.encounter.needsPresentation,opening:model.encounter.opening,watch:model.encounter.watch,activityWeather:model.encounter.opportunity?.weatherDescription,pacing:model.encounter.pacing,connections:model.encounter.connections}:null,
     composition:'One coherent scene after committed mechanics. Current clock is authoritative; selection period describes the activity just resolved. Integrate the complete public opening once when needsPresentation. Never narrate already committed travel as pending. Do not concatenate notices or unrelated provenance explanations. Prose cannot change state.'
   };
-  const sourceProjection=structuredClone(Object.fromEntries(sourceFields.map(key=>[key,key==='encounter'?{...model?.encounter,privateSourceConstraints:undefined}:key==='livingWorld'?{entities:model?.livingWorld?.entities}:key==='worldState'?{establishedLocations:model?.worldState?.establishedLocations,policy:model?.worldState?.policy}:model?.[key]])));
+  const sourceProjection=structuredClone(Object.fromEntries(sourceFields.map(key=>[key,key==='encounter'?{...model?.encounter,privateSourceConstraints:undefined,gmProcedure:undefined}:key==='livingWorld'?{entities:model?.livingWorld?.entities}:key==='worldState'?{establishedLocations:model?.worldState?.establishedLocations,policy:model?.worldState?.policy}:model?.[key]])));
   const geographicValidation={version:GEOGRAPHIC_VALIDATOR_VERSION,enabled:simple,invoked:false,contextSha256:digest(geographicModelContext),sourceProjectionSha256:digest(sourceProjection),sourceProjection,omittedFields:['private NPC/foundation context and sourcebook passages'],metadataClaims:null as unknown,subjectTerms:[] as string[],result:'not-run',reason:null as string|null,replySha256:null as string|null};
-  const compositionValidation={version:'narrator-owned-opening-v1',invoked:false,openingCount:null as number|null,reason:null as string|null};
+  const compositionValidation={version:'narrator-owned-opening-v2',lifecycle:model.encounter?.mode??'none',invoked:false,openingCount:null as number|null,reason:null as string|null};
   let recoverableAttribution = false;
   const narrative = await runSharedGM(geographicModelContext,c.operationId,narrator,simple?(reply)=>{
     compositionValidation.invoked=true;
-    compositionValidation.openingCount=model.encounter?.opening?sourceOpeningCount(reply.text,model.encounter.opening):null;
-    const encounterConflict=encounterNarration(repo,c.campaignId,reply,(geographicModelContext as any)?.encounter);
+    const canonicalOpening=activeEncounter(repo,c.campaignId)?.opening??model.encounter?.opening;
+    compositionValidation.openingCount=canonicalOpening?sourceOpeningCount(reply.text,canonicalOpening):null;
+    const encounterConflict=encounterNarration(repo,c.campaignId,reply,(geographicModelContext as any)?.encounter,c.text,attachedRolls);
     compositionValidation.reason=encounterConflict;
     if(encounterConflict) return encounterConflict;
     geographicValidation.invoked=true;
@@ -1280,7 +1283,11 @@ export async function sharedConverse(
   const actionText='Your travel declaration remains saved and pending. No movement or time advanced. I cannot verify the source attribution for those additional route details; it remains unverified. The saved journey’s outstanding requirements still apply.';
   const actionRecovery=narrative.error&&Object.values(actionRecoveryChecks).every(Boolean)&&!geographicDisclosureConflict(repo,c.campaignId,{text:actionText},c.text)?{kind:'pending-journey-attribution',text:actionText}:null;
   if(presentationRecoveryDiagnostics)(presentationRecoveryDiagnostics as any).pendingJourneyRecovery={checks:actionRecoveryChecks,blockedBy:Object.entries(actionRecoveryChecks).filter(([,passed])=>!passed).map(([name])=>name)};
-  const presentationRecovery = (Object.values(recoveryChecks).every(Boolean) ? clarification?.recovery ?? null : null)??actionRecovery;
+  const continuing=activeEncounter(repo,c.campaignId),restartOnly=compositionValidation.reason==='This source opening was already presented; continue the existing scene without restarting it.';
+  const continuationRecoveryChecks={simplifiedMode:simple,exactRestart:restartOnly,presented:continuing?.status==='presented',bloodMist:continuing?.entryNumber===1,sourceVerified:!!model.encounter?.gmProcedure,scoutingOnly:attachedRolls.length>0&&attachedRolls.every(r=>r.original.skill.toLowerCase()==='scouting'),lookoutDetected:(continuing?.watch?.successes??0)>0,noWorldTransition:!worldTransition,noMovement:!model.journeyTransition?.committed,noTime:!timeTransition?.committed};
+  const continuationRecovery=narrative.error&&Object.values(continuationRecoveryChecks).every(Boolean)?{kind:'encounter-continuation-verified-roll',text:attachedRolls.map(r=>r.character+' has a saved Scouting result of '+r.effective.successes+' success'+(r.effective.successes===1?'':'es')+'.').join(' ')+' That is observation evidence, not a completed escape. The enclosing Blood Mist remains unresolved. Each character attempting the source-described escape needs their own Move result; no movement, damage or time has been applied.'}:null;
+  if(presentationRecoveryDiagnostics)(presentationRecoveryDiagnostics as any).encounterContinuation={checks:continuationRecoveryChecks,blockedBy:Object.entries(continuationRecoveryChecks).filter(([,passed])=>!passed).map(([name])=>name)};
+  const presentationRecovery = (Object.values(recoveryChecks).every(Boolean) ? clarification?.recovery ?? null : null)??actionRecovery??continuationRecovery;
   const text = presentationRecovery?.text ?? narrative.reply?.text ?? (timeTransition?.committed ? 'The clock advanced to '+timeTransition.after.date+' '+timeTransition.after.quarter+'. Narration failed: ' : '') + (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
   const providerError = narrative.error && (worldTransition || timeTransition?.committed) ? {...narrative.error,message:text} : narrative.error;
   const requested = (narrative.reply?.rolls ?? []).filter((x) =>
@@ -1334,6 +1341,7 @@ export async function sharedConverse(
       knowledge,
     );
     if(simple&&narrative.reply) finishEncounterPresentation(repo,c.campaignId,s.messages.at(-1)!.id,c.text,(geographicModelContext as any)?.encounter,narrative.reply.encounterOutcome,attachedRolls);
+    if(simple&&(narrative.reply||continuationRecovery))recordEncounterProgress(repo,c.campaignId,s.messages.at(-1)!.id,c.text,attachedRolls,!!continuationRecovery);
     let visualCapture:unknown;
     if(simple&&narrative.reply){
       repo.db.exec('SAVEPOINT living_visual');

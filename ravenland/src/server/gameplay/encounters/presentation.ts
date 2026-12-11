@@ -1,3 +1,4 @@
+import {activeEncounter,escapeProjection} from './continuity';
 import { verifiedDistantProcession, readAloud } from './sources';
 import type { SqliteCampaignRepository } from '../../sqlite';
 import { encounterHistory, saveEncounter, defaultPolicy, type EncounterReceipt } from './store';
@@ -5,10 +6,12 @@ import { SqliteMemoryRepository } from '../../ai/memory';
 import { publicEncounterMemories } from './director';
 const sourceWords=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 export function sourceOpeningCount(text:string,opening:string){const hay=sourceWords(text),needle=sourceWords(opening);return needle?hay.split(needle).length-1:0;}
-export function encounterNarration(repo:SqliteCampaignRepository,id:string,reply:{text:string},context:any){
+export function encounterNarration(repo:SqliteCampaignRepository,id:string,reply:{text:string},context:any,input='',rolls:any[]=[]){
  if(/\b(?:rolled? (?:a )?D66|encounter table (?:result|number)|entry (?:number|#)\s*\d+)\b/i.test(reply.text))return 'Private encounter table bookkeeping cannot be presented as player narration.';
  if(!context?.selected)return null;
- if(context.alreadyPresented&&context.opening&&sourceOpeningCount(reply.text,context.opening)>0)return 'This source opening was already presented; continue the existing scene without restarting it.';
+ const row=activeEncounter(repo,id),originalOpening=row?.opening??context.opening;
+ if(context.alreadyPresented&&originalOpening&&sourceOpeningCount(reply.text,originalOpening)>0)return 'This source opening was already presented; continue the existing scene without restarting it.';
+ if(row?.entryNumber===1&&context.alreadyPresented){const expected=escapeProjection(repo,id,row,input,rolls);for(const ch of repo.get(id)!.session.characters){const name=ch.name.split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g,'\\$&');if(!expected.escaped.includes(ch.id)&&new RegExp('\\b'+name+' (?:has |is )?(?:escaped|gets clear|bypasses the mist)','i').test(reply.text))return 'A character’s escape needs their own verified source-appropriate Move result or an explicit GM adjudication.';}const all=repo.get(id)!.session.characters.every(c=>expected.escaped.includes(c.id));if(!all&&/(?:the party|everyone|all of you|you all) (?:have |has |are |is )?(?:escaped|safe|free of the mist|completed the detour|bypassed the mist)/i.test(reply.text))return 'Scouting or unverified narration cannot complete the party’s prescribed Move escape; the encounter remains unresolved.';}
  if(context.needsPresentation&&context.opening){
   if(context.privateSourceConstraints?.some((note:string)=>note.length>70&&reply.text.includes(note)))return 'Private source explanation cannot be recited as initial player narration; selection remains pending.';
   if(/\[Unrevealed geographic reference withheld\]/i.test(context.opening))return 'The source opening conflicts with geographic privacy; the original selection remains saved for Table GM diagnosis.';
@@ -27,7 +30,7 @@ export function finishEncounterPresentation(repo:SqliteCampaignRepository,id:str
   if(row.status==='presented'&&!/\?|\b(?:if|could|would|should|not|don't)\b/i.test(input)&&/\b(?:we|I|the party)\b.*\b(?:avoid|evade|negotiate|speak|talk|observe|fight|attack|let them pass)\b/i.test(input)){row.choices??=[];row.choices.push({input:input.slice(0,500),at:new Date().toISOString()});}
   const activeCombat=repo.db.prepare("SELECT 1 FROM combat_encounters WHERE campaign_id=? AND status='active'").get(id);
   if(row.status==='presented'&&outcome&&message.text.includes(outcome.excerpt)&&!activeCombat&&!/\?|\b(?:if|could|would|should|not|don't)\b/i.test(input)){
-   const negotiated=outcome.kind==='negotiated'&&/\b(?:talk|speak|offer|negotiate|parley)\b/i.test(input)&&/\b(?:agrees?|accepts?|deal|truce|lets? .*pass|negotiat)/i.test(outcome.excerpt);
+   const negotiated=row.entryNumber!==1&&outcome.kind==='negotiated'&&/\b(?:talk|speak|offer|negotiate|parley)\b/i.test(input)&&/\b(?:agrees?|accepts?|deal|truce|lets? .*pass|negotiat)/i.test(outcome.excerpt);
    const avoided=outcome.kind==='avoided'&&row.entryNumber===3&&(row.watch?.successes??0)>0&&/let them pass without contact/i.test(input)&&row.opening===readAloud(repo,id,3)&&verifiedDistantProcession(repo,id);
    if(negotiated||avoided){row.status='resolved';row.outcome={kind:avoided?'declined-contact':outcome.kind,summary:avoided?'The party let the distant procession pass without contact. No pursuit, successful escape, movement or combat was inferred.':outcome.summary,at:new Date().toISOString(),date:s.campaign.date,quarter:s.campaign.quarter};}
   }

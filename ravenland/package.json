@@ -126,7 +126,7 @@
     "test:gameplay-interface:security-browser": "node --import tsx tests/gameplay-interface-security-browser.cjs",
     "test:gameplay-completion": "tsx --test tests/stationary-completion.integration.ts",
     "test:gameplay-completion:browser": "node --import tsx tests/stationary-completion-browser.cjs",
-    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts tests/shared-play.integration.ts tests/gm-foundation.integration.ts tests/shared-narration.integration.ts tests/campaign-knowledge.integration.ts tests/daily-chronicle.integration.ts tests/gameplay-integrity.integration.ts tests/chronicle-generation.integration.ts tests/simple-gameplay.integration.ts tests/library-recovery.integration.ts tests/world-initialization.integration.ts tests/chat-rolls.integration.ts tests/living-world.integration.ts tests/conversational-journey.integration.ts tests/roll-talents.integration.ts tests/geographic-context.integration.ts tests/geographic-provenance.integration.ts tests/geographic-live-attribution.integration.ts tests/daily-weather.integration.ts tests/encounter-director.integration.ts tests/encounter-live-review.integration.ts",
+    "test:phase7": "tsx --test tests/gameplay.test.ts tests/gameplay-rolls.test.ts tests/gameplay-rolls.integration.ts tests/gameplay-interface.integration.ts tests/stationary-completion.integration.ts tests/cold-followups.integration.ts tests/shared-play.integration.ts tests/gm-foundation.integration.ts tests/shared-narration.integration.ts tests/campaign-knowledge.integration.ts tests/daily-chronicle.integration.ts tests/gameplay-integrity.integration.ts tests/chronicle-generation.integration.ts tests/simple-gameplay.integration.ts tests/library-recovery.integration.ts tests/world-initialization.integration.ts tests/chat-rolls.integration.ts tests/living-world.integration.ts tests/conversational-journey.integration.ts tests/roll-talents.integration.ts tests/geographic-context.integration.ts tests/geographic-provenance.integration.ts tests/geographic-live-attribution.integration.ts tests/daily-weather.integration.ts tests/encounter-director.integration.ts tests/encounter-live-review.integration.ts tests/encounter-continuity.integration.ts",
     "test:cold-followups": "tsx --test tests/cold-followups.integration.ts",
     "test:cold-followups:browser": "node --import tsx tests/cold-followups-browser.cjs",
     "phase7:shared-play": "tsx scripts/phase7-shared-play.ts",
@@ -193,7 +193,12 @@
     "test:encounter-director": "tsx --test tests/encounter-director.integration.ts",
     "test:encounter-director:browser": "node --import tsx tests/encounter-director-browser.cjs",
     "pretest:encounter-director:browser": "node scripts/generate-sheet.mjs",
-    "test:encounter-live-review": "tsx --test tests/encounter-live-review.integration.ts"
+    "test:encounter-live-review": "tsx --test tests/encounter-live-review.integration.ts",
+    "test:encounter-continuity": "tsx --test tests/encounter-continuity.integration.ts",
+    "test:roll-integrity:browser": "node --import tsx tests/roll-integrity-browser.cjs",
+    "pretest:roll-integrity:browser": "node scripts/generate-sheet.mjs",
+    "test:encounter-continuity:browser": "node --import tsx tests/encounter-continuity-browser.cjs",
+    "pretest:encounter-continuity:browser": "node scripts/generate-sheet.mjs"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

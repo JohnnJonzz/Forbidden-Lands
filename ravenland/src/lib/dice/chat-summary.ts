@@ -2,7 +2,7 @@ import {effectiveRoll} from './talent';
 import type {PendingDice} from './schema';
 import {skillDisplayName} from '../rules/character-registry';
 export function rollChatSummary(card:PendingDice,name:string){
- const r=card.result;
+ const r=card.result;name=card.phase7?.identity?.characterName??name;
  const faces=(x:typeof r)=>`Attribute [${x.attribute.join(', ')}]; Skill [${x.skillDice.join(', ')}]${x.negativeSkill?' (negative skill dice)':''}; Gear [${x.gear.join(', ')}]; Artifacts [${x.artifacts.map(d=>'D'+d.sides+':'+d.value).join(', ')}]`;
  const utility=card.metadata.utility;
  return [
