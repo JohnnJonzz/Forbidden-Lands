@@ -1,3 +1,4 @@
+import type {ActionRuling} from '../action-resolution';
 import { z } from 'zod';
 import { createHash, createHmac } from 'node:crypto';
 import type { SqliteCampaignRepository } from '../../sqlite';
@@ -11,6 +12,7 @@ export interface EncounterReceipt {
  pacing:{state:string;reason:string;houseRule:boolean;siteId?:string};policy:EncounterPolicy;
  source?:{tableId:string;documentId:string;sha256:string;chunkId:string;page:number;frequencyChunkId:string};
  draws:{faces:[number,number];d66:number;entryNumber:number;accepted:boolean;reason:string}[];
+ rulings?:ActionRuling[];
  progress?:{rollRevisions?:Record<string,number>;usedRollIds?:string[];escapedCharacterIds:string[];trappedCharacterIds:string[];actions:{replyId:string;input:string;kind:string;rolls:{id:string;characterId:string;skill:string;successes:number}[]}[]};
  entryIdentity?:string;watch?:{successes:number;policy:string};entryNumber?:number;repeatability?:'unique-house-rule'|'repeatable-house-rule'|'recurring-house-rule';opening?:string;selectedAt?:string;presentedAt?:string;presentationScene?:{date:string;quarter:string;hex:string};presentedElapsed?:number;messageId?:string;outcome?:{kind:string;summary:string;at:string;date:string;quarter:string};memoryIds?:string[];choices?:{input:string;at:string}[];createdAt:string;
 }

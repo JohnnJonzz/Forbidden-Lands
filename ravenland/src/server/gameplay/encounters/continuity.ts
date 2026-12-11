@@ -1,3 +1,4 @@
+import {actionSkill} from '../action-resolution';
 import type {SqliteCampaignRepository} from '../../sqlite';
 import {encounterHistory,saveEncounter,type EncounterReceipt} from './store';
 import {encounterSources} from './sources';
@@ -8,9 +9,10 @@ export function escapeProjection(repo:SqliteCampaignRepository,id:string,row:Enc
  const escaped=new Set(row.progress?.escapedCharacterIds??[]),trapped=new Set(row.progress?.trappedCharacterIds??[]),used=new Set([...(row.progress?.usedRollIds??[]),...(row.progress?.actions.flatMap(a=>a.rolls.map(r=>r.id))??[])]);
  let verified=false;try{verified=encounterSources(repo,id,row.terrain).sha256===row.source?.sha256&&!!encounterProcedure(repo,id,1);}catch{/* Preserve the selected edition; do not substitute another source. */}
  const strip=(s:string)=>s.replace(/\[Saved roll: [a-f0-9-]{36}\](?:[\s\S]*?\[\/Saved roll\])?/gi,'').trim();const action=strip(input)||row.progress?.actions.slice().reverse().map(a=>strip(a.input)).find(Boolean)||'';
- if(row.entryNumber!==1||!verified||!/(?:escap|climb|evad|avoid|detour|get (?:away|clear)|out of the mist)/i.test(action))return {escaped:[...escaped],trapped:[...trapped]};
+ const scopedEquivalent=rolls.some(r=>r.substitution&&actionSkill(repo,id,row.id,r)==='move');
+ if(row.entryNumber!==1||!verified||(!scopedEquivalent&&!/(?:escap|climb|evad|avoid|detour|get (?:away|clear)|out of the mist)/i.test(action)))return {escaped:[...escaped],trapped:[...trapped]};
  const clock=repo.get(id)!.session.campaign;
- for(const r of rolls){if(!r.clock||r.clock.date!==clock.date||r.clock.quarter!==clock.quarter||Date.parse(r.createdAt)<Date.parse(row.presentedAt??row.createdAt))continue;if(used.has(r.rollId)&&(r.revision??0)<=(row.progress?.rollRevisions?.[r.rollId]??0)||standardSkill(r.original.skill)?.id!=='move'||r.metadata?.attribute!=='agility'||!((row.watch?.successes??0)>0||trapped.has(r.characterId)))continue;if(r.effective.successes>0){escaped.add(r.characterId);trapped.delete(r.characterId);}else trapped.add(r.characterId);}
+ for(const r of rolls){if(!r.clock||r.clock.date!==clock.date||r.clock.quarter!==clock.quarter||Date.parse(r.createdAt)<Date.parse(row.presentedAt??row.createdAt))continue;if(used.has(r.rollId)&&(r.revision??0)<=(row.progress?.rollRevisions?.[r.rollId]??0)||actionSkill(repo,id,row.id,r)!=='move'||r.metadata?.attribute!==(standardSkill(r.original.skill)?.attribute??'agility')||!((row.watch?.successes??0)>0||trapped.has(r.characterId)))continue;if(r.effective.successes>0){escaped.add(r.characterId);trapped.delete(r.characterId);}else trapped.add(r.characterId);}
  return {escaped:[...escaped],trapped:[...trapped]};
 }
 export function recordEncounterProgress(repo:SqliteCampaignRepository,id:string,replyId:string,input:string,rolls:any[],application=false){

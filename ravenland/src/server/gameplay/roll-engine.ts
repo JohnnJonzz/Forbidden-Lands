@@ -1,3 +1,4 @@
+import {bindActionRuling} from './action-resolution';
 import {standardSkill,skillDisplayName} from '../../lib/rules/character-registry';
 import {journeyRollContext,journeyRollConsumed} from "./conversational-journey";
 import { simpleMode } from "./simple-mode";
@@ -911,6 +912,7 @@ export function executeRoll(
         const e=spec!,ch=s.characters.find(ch=>ch.id===c.actorId)!,sheet=sheetFor(ch) as Record<string,unknown>,skill=standardSkill(e.skill);
         made.card.phase7!.identity={characterName:ch.name,skillId:skill?.id??e.skill,skillName:skillDisplayName(e.skill),attribute:e.attribute,attributeRating:Number(sheet['attr-'+e.attribute]??e.base),skillRating:Number(sheet['skill-'+(skill?.id??e.skill)]??e.skillDice),baseDice:e.base,skillDice:e.skillDice,gearDice:e.gear};
       }
+      if(simple)bindActionRuling(repo,c.campaignId,made.card);
       made.card.phase7!.runId = testRun(repo, c.campaignId)?.id;
       if(simple&&spec!.kind==='pool')made.card.phase7!.journey=journeyRollContext(repo,c.campaignId,testRun(repo,c.campaignId)!.id,c.actorId,spec!.skill);
       // Record which scoped approvals existed at generation time, even in miscellaneous mode.
