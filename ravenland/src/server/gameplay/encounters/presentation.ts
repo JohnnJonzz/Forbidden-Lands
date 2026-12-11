@@ -3,16 +3,19 @@ import type { SqliteCampaignRepository } from '../../sqlite';
 import { encounterHistory, saveEncounter, defaultPolicy, type EncounterReceipt } from './store';
 import { SqliteMemoryRepository } from '../../ai/memory';
 import { publicEncounterMemories } from './director';
+const sourceWords=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+export function sourceOpeningCount(text:string,opening:string){const hay=sourceWords(text),needle=sourceWords(opening);return needle?hay.split(needle).length-1:0;}
 export function encounterNarration(repo:SqliteCampaignRepository,id:string,reply:{text:string},context:any){
  if(/\b(?:rolled? (?:a )?D66|encounter table (?:result|number)|entry (?:number|#)\s*\d+)\b/i.test(reply.text))return 'Private encounter table bookkeeping cannot be presented as player narration.';
  if(!context?.selected)return null;
+ if(context.alreadyPresented&&context.opening&&sourceOpeningCount(reply.text,context.opening)>0)return 'This source opening was already presented; continue the existing scene without restarting it.';
  if(context.needsPresentation&&context.opening){
   if(context.privateSourceConstraints?.some((note:string)=>note.length>70&&reply.text.includes(note)))return 'Private source explanation cannot be recited as initial player narration; selection remains pending.';
   if(/\[Unrevealed geographic reference withheld\]/i.test(context.opening))return 'The source opening conflicts with geographic privacy; the original selection remains saved for Table GM diagnosis.';
   if(/\b(?:no encounter|nothing dangerous|completely harmless|guaranteed safe)\b/i.test(reply.text))return 'The saved encounter cannot be discarded or converted into guaranteed safety.';
-  const text=reply.text.includes(context.opening)?reply.text:context.opening+'\n\n'+reply.text;
-  if(text.length>8000)return 'Encounter presentation exceeded the supported response size; the selected result remains pending.';
-  reply.text=text;
+  if(sourceOpeningCount(reply.text,context.opening)!==1)return 'Present the complete authorized opening exactly once within one coherent scene. The selected encounter remains pending; no automatic opening is appended.';
+  const firstWords=sourceWords(context.opening).split(' ').slice(0,14).join(' ');
+  if(firstWords&&sourceWords(reply.text).split(firstWords).length-1>1)return 'Repeated encounter introduction rejected; the selected result remains pending.';
  }
  return null;
 }
@@ -20,7 +23,7 @@ export function finishEncounterPresentation(repo:SqliteCampaignRepository,id:str
  const s=repo.get(id)!.session,message=s.messages.find(m=>m.id===replyId);if(!message||message.provider==='application')return;
  const row=encounterHistory(repo,id).filter(r=>r.hex===s.campaign.hex&&['selected','presented'].includes(r.status)).at(-1);
  if(row){
-  if(context?.needsPresentation&&context.opening&&message.text.includes(context.opening)){row.status='presented';row.presentedAt=new Date().toISOString();row.presentationScene={date:s.campaign.date,quarter:s.campaign.quarter,hex:s.campaign.hex};row.presentedElapsed=s.calendarState?.elapsedQuarters??0;row.messageId=replyId;}
+  if(context?.needsPresentation&&context.opening&&sourceOpeningCount(message.text,context.opening)===1){row.status='presented';row.presentedAt=new Date().toISOString();row.presentationScene={date:s.campaign.date,quarter:s.campaign.quarter,hex:s.campaign.hex};row.presentedElapsed=s.calendarState?.elapsedQuarters??0;row.messageId=replyId;}
   if(row.status==='presented'&&!/\?|\b(?:if|could|would|should|not|don't)\b/i.test(input)&&/\b(?:we|I|the party)\b.*\b(?:avoid|evade|negotiate|speak|talk|observe|fight|attack|let them pass)\b/i.test(input)){row.choices??=[];row.choices.push({input:input.slice(0,500),at:new Date().toISOString()});}
   const activeCombat=repo.db.prepare("SELECT 1 FROM combat_encounters WHERE campaign_id=? AND status='active'").get(id);
   if(row.status==='presented'&&outcome&&message.text.includes(outcome.excerpt)&&!activeCombat&&!/\?|\b(?:if|could|would|should|not|don't)\b/i.test(input)){

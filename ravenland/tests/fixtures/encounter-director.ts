@@ -12,5 +12,7 @@ export async function encounterFixture(terrain='Forest'){
   for(const [table,rows] of [['source_documents',cache.docs.map(d=>({...d,campaign_id:f.id}))],['source_chunks',cache.chunks]] as const)for(const row of rows){const keys=Object.keys(row);f.repo.db.prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(()=>'?').join(',')})`).run(...keys.map(k=>(row as Record<string,any>)[k]));}
   writeFileSync(join(f.p.sourcebooks,cache.key),cache.bytes);
  }
+ // Controlled narrators explicitly implement the one-owner composition contract.
+ const say=f.say;f.say=(text:string,narrator:any=async()=>({text:'The scene continues.'}))=>say(text,async(c:any)=>{const reply=await narrator(c);return c.encounter?.needsPresentation?{...reply,text:c.encounter.opening+'\n\n'+reply.text}:reply;});
  return f;
 }

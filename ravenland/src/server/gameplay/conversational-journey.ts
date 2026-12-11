@@ -112,7 +112,7 @@ function roles(text: string, s: Session) {
             const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             if (new RegExp('\\b' + escaped + '\\b\\s*(?::|[-–—])?\\s*(?:will\\s+|is\\s+)?(?:lead(?:s|ing)?(?: the way)?|pathfind(?:s|ing)?)\\b', 'i').test(text))
                 out.leader = c.id;
-            if (new RegExp('\\b' + escaped + '\\b\\s*(?::|[-–—])?\\s*(?:will\\s+|is\\s+)?(?:keep(?:s|ing)? watch|scout(?:s|ing)?)\\b', 'i').test(text))
+            if (new RegExp('\\b' + escaped + '\\b\\s*(?::|[-–—])?\\s*(?:will\\s+|is\\s+|as\\s+)?(?:keep(?:s|ing)? watch|scout(?:s|ing)?|look\\s?out)\\b', 'i').test(text))
                 out.watch = c.id;
         }
     }

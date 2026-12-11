@@ -1,10 +1,10 @@
 import { encounterContext } from './encounters/context';
-import { encounterNarration, finishEncounterPresentation } from './encounters/presentation';
+import { encounterNarration, finishEncounterPresentation, sourceOpeningCount } from './encounters/presentation';
 import { prepareTimePassage } from './conversational-time';
 import {GEOGRAPHIC_VALIDATOR_VERSION,geographicSubjectTerms,geographicSourceAttributionConflict} from '../geography/features';
 import { geographicClarificationAnalysis } from '../geography/clarification';
 import {redactGeographicContext,geographicDisclosureConflict} from '../geography/context';
-import {prepareJourney,journeyContext,journeyMapContext,journeyAuthority} from "./conversational-journey";
+import {prepareJourney,journeyContext,journeyMapContext,journeyAuthority,travelDeclaration} from "./conversational-journey";
 import {visualContext, selectVisual, manualVisual} from "./living-visuals";
 import {attachedChatRolls} from "./chat-rolls";
 import { initializeWorld, worldContext } from "./world-initialization";
@@ -1234,13 +1234,23 @@ export async function sharedConverse(
       attachedRolls,
       encounter: simple ? encounterContext(repo,c.campaignId) : undefined,
     });
-  const sourceFields=['encounter','mapContext','memories','journal','conversation','currentSituation','pendingMemories','rejectedKnowledge','knowledgePolicy','journey','journeyAuthority','journeyTransition','availableImages','livingWorld','worldState'] as const;
+  const sourceFields=['sceneBrief','encounter','mapContext','memories','journal','conversation','currentSituation','pendingMemories','rejectedKnowledge','knowledgePolicy','journey','journeyAuthority','journeyTransition','availableImages','livingWorld','worldState'] as const;
   const model=geographicModelContext as any;
+  if(simple)model.sceneBrief={
+    currentClock:model.clock,currentGeography:model.mapContext?.current,weather:model.mapContext?.weather,
+    travel:{committed:!!model.journeyTransition?.committed,...(()=>{const j=model.journeyTransition?.intent??model.journey?.intent;return j?{status:j.status,before:j.before,after:j.after,entered:j.entered,destination:j.destination,leader:j.leader,watch:j.watch,mishap:j.mishap,outstanding:j.status==='waiting'?j.requested??[]:[],reason:j.reason}:{};})(),rolls:model.attachedRolls?.map((r:any)=>({rollId:r.rollId,characterId:r.characterId,skill:r.original?.skill,rolledSuccesses:r.effective?.rolledSuccesses,successes:r.effective?.successes,pushed:r.original?.pushed}))},
+    encounter:model.encounter?{occurrenceId:model.encounter.occurrenceId,selectionPeriod:model.encounter.selectionPeriod,needsPresentation:model.encounter.needsPresentation,opening:model.encounter.opening,watch:model.encounter.watch,activityWeather:model.encounter.opportunity?.weatherDescription,pacing:model.encounter.pacing,connections:model.encounter.connections}:null,
+    composition:'One coherent scene after committed mechanics. Current clock is authoritative; selection period describes the activity just resolved. Integrate the complete public opening once when needsPresentation. Never narrate already committed travel as pending. Do not concatenate notices or unrelated provenance explanations. Prose cannot change state.'
+  };
   const sourceProjection=structuredClone(Object.fromEntries(sourceFields.map(key=>[key,key==='encounter'?{...model?.encounter,privateSourceConstraints:undefined}:key==='livingWorld'?{entities:model?.livingWorld?.entities}:key==='worldState'?{establishedLocations:model?.worldState?.establishedLocations,policy:model?.worldState?.policy}:model?.[key]])));
   const geographicValidation={version:GEOGRAPHIC_VALIDATOR_VERSION,enabled:simple,invoked:false,contextSha256:digest(geographicModelContext),sourceProjectionSha256:digest(sourceProjection),sourceProjection,omittedFields:['private NPC/foundation context and sourcebook passages'],metadataClaims:null as unknown,subjectTerms:[] as string[],result:'not-run',reason:null as string|null,replySha256:null as string|null};
+  const compositionValidation={version:'narrator-owned-opening-v1',invoked:false,openingCount:null as number|null,reason:null as string|null};
   let recoverableAttribution = false;
   const narrative = await runSharedGM(geographicModelContext,c.operationId,narrator,simple?(reply)=>{
+    compositionValidation.invoked=true;
+    compositionValidation.openingCount=model.encounter?.opening?sourceOpeningCount(reply.text,model.encounter.opening):null;
     const encounterConflict=encounterNarration(repo,c.campaignId,reply,(geographicModelContext as any)?.encounter);
+    compositionValidation.reason=encounterConflict;
     if(encounterConflict) return encounterConflict;
     geographicValidation.invoked=true;
     geographicValidation.subjectTerms=geographicSubjectTerms(reply.text);
@@ -1265,7 +1275,12 @@ export async function sharedConverse(
     version: 'geographic-clarification-v2', checks: recoveryChecks,
     blockedBy: Object.entries(recoveryChecks).filter(([,passed])=>!passed).map(([name])=>name),
   } : null;
-  const presentationRecovery = Object.values(recoveryChecks).every(Boolean) ? clarification?.recovery ?? null : null;
+  const pending=model?.journey?.intent;
+  const actionRecoveryChecks={simplifiedMode:simple,sourceAttribution:recoverableAttribution,sourceAttributionError:narrative.error?.code==='geography_disclosure_conflict',travelDeclaration:!!travelDeclaration(c.text,repo.get(c.campaignId)!.session),pendingJourney:pending?.status==='waiting',noWorldTransition:!worldTransition,noCommittedJourneyTransition:!model?.journeyTransition?.committed,noTimeTransition:!timeTransition?.committed,noAttachedRolls:!attachedRolls.length,noPendingEncounter:!model?.encounter?.needsPresentation};
+  const actionText='Your travel declaration remains saved and pending. No movement or time advanced. I cannot verify the source attribution for those additional route details; it remains unverified. The saved journey’s outstanding requirements still apply.';
+  const actionRecovery=narrative.error&&Object.values(actionRecoveryChecks).every(Boolean)&&!geographicDisclosureConflict(repo,c.campaignId,{text:actionText},c.text)?{kind:'pending-journey-attribution',text:actionText}:null;
+  if(presentationRecoveryDiagnostics)(presentationRecoveryDiagnostics as any).pendingJourneyRecovery={checks:actionRecoveryChecks,blockedBy:Object.entries(actionRecoveryChecks).filter(([,passed])=>!passed).map(([name])=>name)};
+  const presentationRecovery = (Object.values(recoveryChecks).every(Boolean) ? clarification?.recovery ?? null : null)??actionRecovery;
   const text = presentationRecovery?.text ?? narrative.reply?.text ?? (timeTransition?.committed ? 'The clock advanced to '+timeTransition.after.date+' '+timeTransition.after.quarter+'. Narration failed: ' : '') + (journeyTransition && (journeyTransition as any).committed ? String((journeyTransition as any).notice) + " Narration failed: " : "") + (worldTransition ? worldTransition.publicNotice + " Narration failed: " : "") + narrative.error!.message;
   const providerError = narrative.error && (worldTransition || timeTransition?.committed) ? {...narrative.error,message:text} : narrative.error;
   const requested = (narrative.reply?.rolls ?? []).filter((x) =>
@@ -1349,6 +1364,7 @@ export async function sharedConverse(
           worldTransition,
           ...JSON.parse(String(repo.db.prepare("SELECT packet_json FROM phase7_shared_batches WHERE id=?").get(c.operationId)!.packet_json)),
           geographicValidation,
+          compositionValidation,
           presentationRecovery,
           presentationRecoveryDiagnostics,
           rulesEvidence: rules ? {requested:rules.requested,citations:rules.citations,missing:rules.missing} : undefined,
