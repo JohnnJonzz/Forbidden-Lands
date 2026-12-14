@@ -7,7 +7,7 @@ import { combatPages, citation } from '../combat/sources';
 import { standardSkill } from '../../lib/rules/character-registry';
 import { writeStationarySession } from './completion';
 import { sheetFor } from '../../lib/character-sheet';
-import { activeEncounter } from './encounters/continuity';
+import { activeEncounter, escapeProjection } from './encounters/continuity';
 import { saveEncounter } from './encounters/store';
 import type { PendingDice } from '../../lib/dice/schema';
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '');
@@ -87,10 +87,11 @@ export function actionResolutionContext(repo: SqliteCampaignRepository, id: stri
     }
     catch { /* Preserve continuity while source evidence is unavailable. */
     }
+    const projection = row ? escapeProjection(repo,id,row,input,rolls) : null;
     const ongoingRequirements = procedure && 'requirements' in procedure ? (procedure.requirements ?? []).map(r => ({
-        ...r, characterIds: r.actors === 'trapped' ? row?.progress?.trappedCharacterIds ?? [] : s.characters.filter(c => !row?.progress?.escapedCharacterIds.includes(c.id)).map(c => c.id), roundStatus: r.frequency === 'each-established-round' ? 'Requires established round and its check receipts; no round is inferred from a chat message.' : null
+        ...r, characterIds: r.actors === 'trapped' ? projection?.trapped ?? [] : s.characters.filter(c => !projection?.escaped.includes(c.id)).map(c => c.id), roundStatus: r.frequency === 'each-established-round' ? 'Requires established round and its check receipts; no round is inferred from a chat message.' : null
     })) : [];
-    const declared = !/^\s*(?:what|how|why|can|could|would|should|if|suppose|["“])/i.test(input) && /\b(?:lowers?|uses?|climbs?|helps?|pulls?|attempts?|escapes?|I will|we will|the party will)\b/i.test(input);
+    const declared = !/^\s*(?:what|how|why|can|could|would|should|if|suppose|["“])/i.test(input) && /\b(?:lowers?|uses?|climbs?|helps?|pulls?|attempts?|escapes?|waits?|waiting|hides?|hiding|observes?|observing|travels?|traveling|I will|we will|the party will)\b/i.test(input);
     return {
         ongoingRequirements, declaration: {
             text: input, explicit: declared, policy: 'An explicit action is already declared. Evaluate it, then go directly to the necessary roll, cost or narrow missing-state/justification question. Do not ask whether to perform that same action again.'

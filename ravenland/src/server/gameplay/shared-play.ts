@@ -1236,7 +1236,7 @@ export async function sharedConverse(
       journeyTransition,
       attachedRolls,
       actionResolution:simple? actionResolutionContext(repo,c.campaignId,c.text,attachedRolls,p):undefined,
-      encounter: simple ? encounterContext(repo,c.campaignId) : undefined,
+      encounter: simple ? encounterContext(repo,c.campaignId,c.text,attachedRolls) : undefined,
     });
   const sourceFields=['actionResolution','sceneBrief','encounter','mapContext','memories','journal','conversation','currentSituation','pendingMemories','rejectedKnowledge','knowledgePolicy','journey','journeyAuthority','journeyTransition','availableImages','livingWorld','worldState'] as const;
   const model=geographicModelContext as any;

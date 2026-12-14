@@ -1,12 +1,15 @@
 // One local validation of the existing response. Never a second provider call.
 export function journeyNarrationConflict(text: string, raw: unknown) {
     const c = raw as {
+        simpleMode?: boolean;
+        timeTransition?: {committed?: boolean};
         journeyAuthority?: {
             currentHex: string;
             pendingTarget: string | null;
             status: string;
         };
         journeyTransition?: {
+            committed?: boolean;
             intent?: {
                 status: string;
                 after?: unknown;
@@ -14,6 +17,7 @@ export function journeyNarrationConflict(text: string, raw: unknown) {
             notice?: string;
         };
         clock?: {
+            quarter?: string;
             hex?: string;
         };
         input?: string;
@@ -31,6 +35,12 @@ export function journeyNarrationConflict(text: string, raw: unknown) {
     };
     const authority = c.journeyAuthority, current = authority?.currentHex ?? c.clock?.hex;
     const waiting = authority?.status === 'waiting' || c.journeyTransition?.intent?.status === 'waiting';
+    if(c.simpleMode && c.clock?.quarter) for(const clause of text.split(/[.!?;\n]+/)) {
+        if(/\b(?:earlier|previously|yesterday|last night|last morning|not|never|could|would|might|if)\b/i.test(clause))continue;
+        const period=/\b(?:it is now|it is|now it is|the current quarter is) (Morning|Day|Evening|Night)\b/i.exec(clause)?.[1];
+        if(period&&period.toLowerCase()!==c.clock.quarter.toLowerCase())return 'Narration conflicts with the authoritative current quarter; use the recorded clock.';
+        if(!c.timeTransition?.committed&&!c.journeyTransition?.committed&&/\b(?:(?:several|two|three|a few) hours (?:pass|later)|(?:an entire|a full|one) quarter[ -]day (?:passes|has passed))\b/i.test(clause))return 'Elapsed time needs an authoritative committed passage; waiting prose cannot advance the clock.';
+    }
     if (!authority && !c.journeyTransition)
         return null;
     for (const clause of text.split(/[.!?;\n]+/)) {
